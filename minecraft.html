@@ -4989,6 +4989,66 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`;
 
+// 程序化生成无缝周期海洋波浪/焦散/泡沫纹理（零外部依赖，参考 beyond-the-blue 多阶涌浪与焦散场）
+function makeOceanFieldTexture() {
+  const N = 256;
+  const data = new Uint8Array(N * N * 4);
+  const TAU = Math.PI * 2;
+  // 8 组周期整谐波：保证 256x256 边界 100% 无缝拼接，同时兼顾长涌浪、中波纹与碎泡沫
+  const waves = [
+    [ 2,  1, 1.00, 0.4],
+    [-1,  3, 0.72, 1.7],
+    [ 3, -2, 0.56, 2.9],
+    [-4, -1, 0.42, 0.8],
+    [ 5,  3, 0.30, 4.1],
+    [-3,  6, 0.24, 2.2],
+    [ 7, -4, 0.18, 5.0],
+    [-6, -5, 0.14, 1.1],
+  ];
+  for (let y = 0; y < N; y++) {
+    const v = (y / N) * TAU;
+    for (let x = 0; x < N; x++) {
+      const u = (x / N) * TAU;
+      let dx = 0, dz = 0, crest = 0, causA = 0, causB = 0, foamN = 0;
+      for (let i = 0; i < waves.length; i++) {
+        const w = waves[i];
+        const ph = w[0] * u + w[1] * v + w[3];
+        const s = Math.sin(ph);
+        const c = Math.cos(ph);
+        dx += w[0] * c * w[2] * 0.12;
+        dz += w[1] * c * w[2] * 0.12;
+        // 锐化波峰（Gerstner 类尖峰感）
+        const pk = 0.5 + 0.5 * s;
+        crest += Math.pow(pk, 1.6) * w[2];
+        if (i < 4) causA += s * w[2];
+        else causB += c * w[2];
+        foamN += Math.abs(s) * w[2];
+      }
+      // 二次细碎泡沫网格
+      const lace = Math.sin(u * 9 + v * 7 + causA * 2.1) * Math.cos(u * 6 - v * 11 + causB * 2.3);
+      const sx = Math.max(0, Math.min(255, Math.round(128 + Math.tanh(dx * 1.15) * 124)));
+      const sz = Math.max(0, Math.min(255, Math.round(128 + Math.tanh(dz * 1.15) * 124)));
+      const causNet = Math.pow(Math.max(0, 1.0 - Math.abs(causA * 0.55 - causB * 0.72)), 3.2);
+      const crestVal = Math.max(0, Math.min(255, Math.round((crest * 0.24 + causNet * 0.42) * 255)));
+      const foamVal = Math.max(0, Math.min(255, Math.round(Math.max(0, Math.min(1, (foamN * 0.25 + lace * 0.38))) * 255)));
+      const idx = (y * N + x) * 4;
+      data[idx] = sx;
+      data[idx + 1] = sz;
+      data[idx + 2] = crestVal;
+      data[idx + 3] = foamVal;
+    }
+  }
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+const waterFieldTex = makeOceanFieldTexture();
+
 const waterFragment = /* glsl */`
 uniform float uTime;
 uniform vec3 uSunDir;
@@ -5002,115 +5062,162 @@ uniform vec3 uFogColor;
 uniform float uFogNear;
 uniform float uFogFar;
 uniform float uNight;
+uniform float uHaze;
+uniform float uRain;
 uniform vec3 uCameraPos;
 uniform sampler2DArray uAtlas;
 uniform float uWaterLayer;
+uniform sampler2D uWaterField;
 
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vDist;
 
-// 域扭曲有机水流场（参考熔岩流体的多层旋涡涌动，呈现灵动自然的清波层次）
-float flowWave(vec2 p, float t) {
-  vec2 q = p + vec2(sin(p.y * 0.55 + t * 0.52) * 0.58, cos(p.x * 0.50 - t * 0.46) * 0.58);
-  float w = sin(q.x * 0.78 + t * 0.68) * cos(q.y * 0.72 - t * 0.54);
-  w += 0.52 * sin((q.x * 1.28 - q.y * 1.05) + t * 0.92);
-  w += 0.26 * cos((q.x * 2.05 + q.y * 1.85) - t * 1.15);
-  return w * 0.5 + 0.5;
+vec3 ACESFilm(vec3 c) {
+  return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
 }
 
-// 动态双层折射焦散网纹
-float getCaustics(vec2 p, float t) {
-  vec2 p1 = p * 0.88 + vec2(t * 0.22, t * 0.16);
-  vec2 p2 = p * 1.14 - vec2(t * 0.18, t * 0.24);
-  float c1 = sin(p1.x + sin(p1.y * 1.25));
-  float c2 = cos(p2.y + cos(p2.x * 1.25));
-  float net = pow(abs(c1 * c2), 0.75);
-  return (c1 * c1 + c2 * c2) * 0.18 + net * 0.34;
+// 与 skyMat 同源的天空/云影采样函数：确保海面倒影与苍穹天幕浑然一体
+vec3 sampleReflectionSky(vec3 dir, vec3 sunD, vec3 moonD) {
+  float ry = max(dir.y, 0.0);
+  // beyond-the-blue 经典双段大气散射指数分布（澄澈天顶蓝 + 透亮近海地平光带）
+  vec3 sky = mix(uSkyBottom, uSkyTop, 1.0 - exp(-ry * 5.8));
+  sky += uSkyBottom * 0.22 * exp(-ry * 20.0) * (1.0 - uNight * 0.72);
+  // 日出日落暮霞散射与绯金地平辉光
+  float sFwd = max(dot(dir, sunD), 0.0);
+  float sunVis = clamp(1.0 - uNight * 2.0, 0.0, 1.0);
+  sky += uSunColor * pow(sFwd, 8.5) * 0.42 * sunVis * (1.0 - uRain * 0.7);
+  sky += vec3(0.46, 0.19, 0.11) * uHaze * exp(-ry * 4.5) * (0.45 + 0.55 * pow(sFwd, 2.2)) * sunVis;
+  // 倒映高空云影层次（受光奶油白 + 天蓝冷影）
+  vec2 cUv = dir.xz / (ry + 0.24) * 0.22 + vec2(uTime * 0.008, -uTime * 0.004);
+  vec4 cSamp = texture2D(uWaterField, cUv);
+  float cMask = smoothstep(0.46, 0.80, cSamp.b) * smoothstep(0.03, 0.30, ry) * (1.0 - uNight * 0.78);
+  vec3 cloudLit = mix(vec3(1.04, 1.02, 0.98), uSunColor * 1.15, uHaze * 0.7);
+  vec3 cloudShade = mix(uSkyTop * 1.15 + vec3(0.08, 0.14, 0.24), vec3(0.28, 0.18, 0.34), uHaze * 0.7);
+  vec3 reflCloud = mix(cloudShade, cloudLit, smoothstep(0.25, 0.85, cSamp.a));
+  sky = mix(sky, reflCloud, cMask * mix(0.26, 0.42, uRain));
+  // 夜晚月辉
+  float mFwd = max(dot(dir, moonD), 0.0);
+  sky += vec3(0.48, 0.62, 0.88) * pow(mFwd, 26.0) * 0.28 * uNight;
+  return sky;
 }
 
 void main() {
   bool isSide = abs(vNormal.y) < 0.6;
   float t = uTime;
-  // 顶面随微风缓缓流淌，立面（瀑布 / 水柱）自上而下连贯倾泻
   vec2 uvBase = isSide
     ? (abs(vNormal.x) > 0.5 ? vec2(vWorld.z, vWorld.y + t * 1.35) : vec2(vWorld.x, vWorld.y + t * 1.35))
-    : (vWorld.xz + vec2(t * 0.14, -t * 0.10));
+    : vWorld.xz;
 
-  // 多层域扭曲波高与平滑微分法线
-  vec2 wp = uvBase * 0.68;
-  float e = 0.42;
-  float h  = flowWave(wp, t);
-  float hx = flowWave(wp + vec2(e, 0.0), t);
-  float hz = flowWave(wp + vec2(0.0, e), t);
+  // 四阶旋转多尺度涌浪场（参考 beyond-the-blue：长涌 + 中波 + 细碎微漪 + 远景抗摩尔纹平滑）
+  float capFade = smoothstep(170.0, 18.0, vDist);
+  vec2 rot1 = vec2(uvBase.x * 0.866 - uvBase.y * 0.5, uvBase.x * 0.5 + uvBase.y * 0.866);
+  vec2 rot2 = vec2(uvBase.x * 0.643 + uvBase.y * 0.766, -uvBase.x * 0.766 + uvBase.y * 0.643);
 
-  vec3 n = isSide
-    ? normalize(vNormal + vec3((h - hx) * 0.32, (h - hz) * 0.28, (h - hx) * 0.22))
-    : normalize(vec3(vNormal.x + (h - hx) * 0.85, vNormal.y * 1.12 + 0.32, vNormal.z + (h - hz) * 0.85));
+  vec4 w1 = texture2D(uWaterField, uvBase * 0.042 + vec2(t * 0.022, -t * 0.015));
+  vec4 w2 = texture2D(uWaterField, rot1 * 0.105 + vec2(-t * 0.036, t * 0.028));
+  vec4 w3 = texture2D(uWaterField, rot2 * 0.255 + vec2(t * 0.052, t * 0.039));
+  vec4 w4 = texture2D(uWaterField, uvBase * 0.580 + vec2(-t * 0.068, -t * 0.054));
+
+  vec2 slope = (w1.rg - 0.5) * 0.52
+             + (w2.rg - 0.5) * 0.34
+             + (w3.rg - 0.5) * (0.24 * (0.35 + 0.65 * capFade))
+             + (w4.rg - 0.5) * (0.14 * capFade);
+  float swellSlopeGain = mix(0.68, 1.05, uRain);
+  vec3 N = isSide
+    ? normalize(vNormal + vec3(slope.x * 0.28, slope.y * 0.22, slope.x * 0.18))
+    : normalize(vec3(vNormal.x + slope.x * swellSlopeGain, 1.0, vNormal.z + slope.y * swellSlopeGain));
 
   vec3 V = normalize(uCameraPos - vWorld);
-  float ndotv = max(dot(V, n), 0.0);
-
-  // 物理菲涅尔反射率（Schlick 近似）
-  float fres = 0.028 + 0.972 * pow(1.0 - ndotv, 4.0);
-
-  // 天空环境反射与柔和云影倒映
-  vec3 R = reflect(-V, n);
-  float skyT = clamp(R.y * 0.52 + 0.48, 0.0, 1.0);
-  vec3 skyRefl = mix(uSkyBottom, uSkyTop, pow(skyT, 0.75));
-  float cloudRefl = smoothstep(0.35, 0.85, sin(R.x * 5.2 + t * 0.04) * cos(R.z * 4.6 - t * 0.03) * 0.5 + 0.5);
-  skyRefl = mix(skyRefl, mix(uSkyBottom, vec3(1.0), 0.65), cloudRefl * 0.15 * (1.0 - uNight * 0.75) * smoothstep(0.05, 0.45, R.y));
-
-  // 阳光与月光镜面波光长廊
-  float specFade = clamp(1.0 - vDist / 190.0, 0.0, 1.0);
+  float ndotv = max(dot(V, N), 0.001);
   vec3 Lsun = normalize(uSunDir);
-  float sDotR = max(dot(R, Lsun), 0.0);
-  vec3 sunSpecular = uSunColor * (pow(sDotR, 82.0) * 0.95 + pow(sDotR, 18.0) * 0.26) * (1.0 - uNight) * specFade;
-  skyRefl += uSunColor * pow(sDotR, 5.5) * 0.32 * (1.0 - uNight);
-
   vec3 Lmoon = normalize(uMoonDir);
-  float mDotR = max(dot(R, Lmoon), 0.0);
-  vec3 moonSpecular = vec3(0.76, 0.88, 1.0) * (pow(mDotR, 74.0) * 0.65 + pow(mDotR, 14.0) * 0.18) * specFade * uNight;
+  vec3 R = reflect(-V, N);
+  R.y = max(R.y, 0.015);
 
-  // 四阶清澈水体色阶：深蓝波谷 → 碧蓝中调 → 晴青波峰 → 莹白浪花微光
-  float dayScale = mix(1.0, 0.46, uNight);
-  vec3 deepCol  = uWaterDeep * dayScale;
-  vec3 midCol   = mix(uWaterDeep, uWaterShallow, 0.56) * dayScale;
-  vec3 crestCol = uWaterShallow * mix(1.10, 0.50, uNight);
-  vec3 foamCol  = mix(vec3(0.90, 0.97, 1.0), uSunColor, 0.20 * (1.0 - uNight)) * mix(1.0, 0.52, uNight);
+  // 物理菲涅尔 + 掠角镜面增强（beyond-the-blue 核心透明反光比）
+  float fres = 0.024 + 0.976 * pow(1.0 - ndotv, 4.6);
+  float grazing = pow(1.0 - max(dot(V, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
 
-  float flow = clamp(h, 0.0, 1.0);
-  vec3 waterBody = mix(deepCol, midCol, smoothstep(0.18, 0.52, flow));
-  waterBody = mix(waterBody, crestCol, smoothstep(0.54, 0.82, flow));
-  waterBody = mix(waterBody, foamCol, smoothstep(0.84, 0.98, flow) * 0.42);
+  // 折射水体与水下阳光焦散（绿松石浅滩 + 深海钴蓝）
+  vec3 refractDir = refract(-V, N, 0.751);
+  vec2 causUv = uvBase * 0.088 + refractDir.xz * 0.62;
+  float cA = texture2D(uWaterField, causUv + vec2(t * 0.024, t * 0.017)).b;
+  float cB = texture2D(uWaterField, causUv * 1.37 - vec2(t * 0.019, t * 0.029)).b;
+  float caustic = pow(clamp(cA * cB * 2.25, 0.0, 1.0), 1.85);
 
-  // 叠加柔和焦散波光
-  float caust = getCaustics(uvBase, t);
-  waterBody += vec3(0.05, 0.13, 0.16) * caust * (1.0 - uNight * 0.65);
+  float crest = clamp(w1.b * 0.45 + w2.b * 0.35 + w3.b * 0.20, 0.0, 1.0);
+  float dayTone = mix(1.0, 0.32, uNight) * (1.0 - uRain * 0.30);
+  vec3 deepOcean = mix(uWaterDeep, vec3(0.004, 0.095, 0.34), 0.55) * dayTone;
+  vec3 shallowTeal = mix(uWaterShallow, vec3(0.014, 0.64, 0.62), 0.48) * dayTone;
+  vec3 waterBody = mix(deepOcean, shallowTeal, smoothstep(0.22, 0.86, crest * 0.85 + (1.0 - ndotv) * 0.25));
+  // 太阳投射入水的透明焦散网纹
+  waterBody += vec3(0.05, 0.34, 0.36) * caustic * (1.0 - uNight * 0.78) * (1.0 - uRain * 0.65) * 0.55;
 
-  // 采样 16x16 像素水纹贴图并施加柔和流体扭曲，水面与瀑布均保留体素锐利水纹质感
-  vec2 texWarp = vec2(sin(uvBase.y * 1.55 + t * 0.95), cos(uvBase.x * 1.45 - t * 0.85)) * 0.055;
-  vec3 texCol = texture(uAtlas, vec3(fract(uvBase * 0.5 + texWarp), uWaterLayer)).rgb * mix(1.10, 0.48, uNight);
-  waterBody = mix(waterBody, texCol, isSide ? 0.44 : 0.24);
-  if (isSide) waterBody = mix(waterBody, foamCol, smoothstep(0.68, 0.95, flow) * 0.25);
+  // 保留 Minecraft 水纹质感（水面克制融入 7% 保持丝滑涌浪，瀑布侧壁 32% 突出倾泻水柱感）
+  vec2 texWarp = slope * 0.16;
+  vec3 texCol = texture(uAtlas, vec3(fract((isSide ? uvBase * 0.5 : vWorld.xz * 0.5) + texWarp), uWaterLayer)).rgb;
+  texCol = pow(max(texCol, 0.001), vec3(2.2)) * mix(0.85, 0.30, uNight);
+  waterBody = mix(waterBody, texCol, isSide ? 0.32 : 0.07);
 
-  // 阳光在细碎波峰上跃动的碎金亮点
-  float glitter = pow(flow, 8.0) * pow(sDotR, 10.0) * 0.55;
-  sunSpecular += uSunColor * glitter * (1.0 - uNight) * specFade;
+  // 采样与苍穹同源的天空云海反射
+  vec3 skyRefl = sampleReflectionSky(R, Lsun, Lmoon);
+  vec3 col = mix(waterBody, skyRefl, clamp(fres * 0.78 + grazing * 0.24 + 0.06, 0.0, 0.96));
 
-  // 菲涅尔融合清澈水体与天空倒影
-  vec3 col = mix(waterBody, skyRefl, fres * 0.68 + 0.12);
-  col += sunSpecular + moonSpecular;
+  // 各向异性太阳/月亮波光长廊（beyond-the-blue 的 fwd/side 丝带高光 + fwidth 抗锯齿）
+  float specFade = clamp(1.0 - vDist / 220.0, 0.0, 1.0) * (1.0 - uRain * 0.78);
+  vec2 toCam = vWorld.xz - uCameraPos.xz;
+  float hDist = max(length(toCam), 0.001);
+  vec2 fwd = toCam / hDist;
+  vec2 side = vec2(-fwd.y, fwd.x);
+  vec3 sunGlitter = vec3(0.0);
+  if (!isSide) {
+    float sunVis = clamp(1.0 - uNight * 1.8, 0.0, 1.0);
+    if (sunVis > 0.01) {
+      float sH = max(dot(fwd, normalize(Lsun.xz + vec2(1e-5))), 0.0);
+      float fan = pow(sH, mix(14.0, 42.0, clamp(Lsun.y, 0.0, 1.0)));
+      float reach = smoothstep(4.0, 38.0, hDist);
+      float sDotR = max(dot(R, Lsun), 0.0);
+      float crestAlign = pow(clamp(1.0 - abs(dot(slope, side)) * 2.4, 0.0, 1.0), 4.0);
+      float ribbons = smoothstep(0.32, 0.92, w2.b * 0.65 + w3.b * 0.35);
+      float aa = clamp(1.0 - fwidth(sDotR) * 1.6, 0.25, 1.0);
+      float glitter = (fan * reach * (0.28 + 1.35 * crestAlign * ribbons) + pow(sDotR, 140.0) * 1.85 + pow(sDotR, 28.0) * 0.22) * aa;
+      sunGlitter += uSunColor * glitter * (1.35 + uHaze * 0.95) * sunVis * specFade;
+    }
+    if (uNight > 0.01) {
+      float mH = max(dot(fwd, normalize(Lmoon.xz + vec2(1e-5))), 0.0);
+      float mFan = pow(mH, 24.0) * smoothstep(4.0, 36.0, hDist);
+      float mDotR = max(dot(R, Lmoon), 0.0);
+      float mGlitter = mFan * (0.18 + 0.72 * w2.b) + pow(mDotR, 96.0) * 0.95 + pow(mDotR, 22.0) * 0.14;
+      sunGlitter += vec3(0.70, 0.84, 1.0) * mGlitter * uNight * specFade;
+    }
+  } else {
+    float sDotR = max(dot(R, Lsun), 0.0);
+    sunGlitter += uSunColor * pow(sDotR, 48.0) * 0.45 * (1.0 - uNight) * specFade;
+  }
+  col += sunGlitter;
 
-  // 远景雾气无缝渐隐融合
+  // 轻柔浪峰蕾丝白沫 + 瀑布涌沫
+  float foamTex = clamp(w3.a * 0.58 + w4.a * 0.42, 0.0, 1.0);
+  float crestFoam = smoothstep(0.68, 0.94, crest) * smoothstep(0.38, 0.78, foamTex) * (0.26 + uRain * 0.32);
+  if (isSide) crestFoam = max(crestFoam, smoothstep(0.54, 0.90, crest) * 0.42);
+  vec3 foamColor = mix(vec3(0.92, 0.97, 1.0), uSunColor * 1.08, uHaze * 0.45) * mix(1.0, 0.36, uNight);
+  col = mix(col, foamColor, clamp(crestFoam, 0.0, 0.65));
+
+  // 海雾与远景地平线无缝融合（开阔海面让地平线雾色匹配 skyMat 地平光带，彻底消除海天接缝）
   float fogFactor = smoothstep(uFogNear, uFogFar, vDist);
-  col = mix(col, uFogColor, fogFactor);
+  float overworldOpen = step(85.0, uFogFar) * (1.0 - uRain);
+  vec3 horizonRefl = sampleReflectionSky(normalize(vec3(fwd.x, 0.006, fwd.y)), Lsun, Lmoon);
+  vec3 farTarget = mix(uFogColor, horizonRefl, overworldOpen * 0.78);
+  col = mix(col, farTarget, fogFactor);
 
-  // 保持水体清澈透明（与不透明的岩浆区分）：俯视通透见底，掠角增强镜面反射，瀑布半透连贯
-  float alpha = isSide ? mix(0.82, 0.98, fogFactor) : mix(0.68 + fres * 0.25, 1.0, fogFactor);
+  // 统一走 ACESFilmic 色调映射 + Gamma，与天空穹顶和 PBR 地形雾色严丝合缝
+  col = ACESFilm(col);
+  col = pow(col, vec3(1.0 / 2.2));
 
-  float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-  gl_FragColor = vec4(col + dither * (1.5 / 255.0), alpha);
+  float alpha = isSide ? mix(0.84, 0.99, fogFactor) : mix(0.66 + fres * 0.28 + grazing * 0.05, 1.0, fogFactor);
+  float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.5 / 255.0);
+  gl_FragColor = vec4(col + dither, alpha);
 }`;
 
 // —— 时间与日月方向（昼夜循环）——
@@ -5133,12 +5240,16 @@ const waterMat = new THREE.ShaderMaterial({
     uFogNear: { value: FOG_NEAR },
     uFogFar: { value: FOG_FAR },
     uNight: { value: 0.0 },
+    uHaze: { value: 0.0 },
+    uRain: { value: 0.0 },
     uCameraPos: { value: new THREE.Vector3() },
     uAtlas: { value: atlas.tex },
     uWaterLayer: { value: atlas.T.water },
+    uWaterField: { value: waterFieldTex },
   },
   vertexShader: waterVertex,
   fragmentShader: waterFragment,
+  extensions: { derivatives: true },
   transparent: true,
   depthWrite: true,   // 写入深度，消除相邻区块水面间的分界缝
   side: THREE.DoubleSide,
@@ -5237,7 +5348,7 @@ scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 1200);
 camera.rotation.order = 'YXZ';
 
-// 天空（自定义渐变 + 太阳/月亮光晕 + 星空，无外部插件）
+// 天空（beyond-the-blue 大气散射 + 远景卷云/地平积云 + 晨昏霞光 + 星河圆月）
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
   depthWrite: false,
@@ -5247,70 +5358,129 @@ const skyMat = new THREE.ShaderMaterial({
     uNight: { value: 0.0 },
     uTime: { value: 0.0 },
     uHaze: { value: 0.0 },                                  // 日出日落时地平线霞光的强度
+    uCloudMix: { value: 1.0 },                              // 主世界开启大气云景；下界/末地自动关闭
+    uRain: { value: 0.0 },                                  // 雨雪阴天强度
     uSunColor: { value: new THREE.Color(0xffd9a0) },         // 日盘/光晕跟随日光颜色
-    uZenith: { value: new THREE.Color(0x2f6fae) },
-    uHorizon: { value: new THREE.Color(0xe8cfa4) },
-    uGround: { value: new THREE.Color(0x3a4048) },
+    uZenith: { value: new THREE.Color(0x0b52c2) },
+    uHorizon: { value: new THREE.Color(0x88c8ea) },
+    uGround: { value: new THREE.Color(0x283644) },
   },
   vertexShader: `varying vec3 vDir;
     void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `varying vec3 vDir;
     uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform float uNight;
-    uniform float uTime; uniform float uHaze; uniform vec3 uSunColor;
-    uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGround;
+    uniform float uTime; uniform float uHaze; uniform float uCloudMix; uniform float uRain;
+    uniform vec3 uSunColor; uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGround;
+
     vec3 ACESFilm(vec3 c){
       return clamp((c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14), 0.0, 1.0);
     }
     float hash13(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    float hash21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+    float vnoise(vec2 p){
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+                 mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+    float fbmSky(vec2 p){
+      float v = 0.0, a = 0.52;
+      mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+      for (int i = 0; i < 4; i++) {
+        v += a * vnoise(p);
+        p = m * p * 2.04 + vec2(13.7, 7.3);
+        a *= 0.48;
+      }
+      return v;
+    }
+
     void main(){
       vec3 d = normalize(vDir);
       float h = d.y;
+      vec3 sDir = normalize(uSunDir);
+      vec3 mDir = normalize(uMoonDir);
       vec3 col;
       if (h > 0.0) {
         float hh = clamp(h, 0.0, 1.0);
-        // 细腻瑞利散射过渡：地平线清浅淡蓝，天顶沉静蔚蓝
-        col = mix(uHorizon, uZenith, pow(hh, 0.46));
-        // 地平线上方柔和大气散射亮带
-        col += uHorizon * 0.12 * exp(-hh * 10.5);
-        // 晨昏高空淡玫紫暮色霞带（只在日出日落显现）
-        col += vec3(0.32, 0.12, 0.26) * uHaze * exp(-pow((hh - 0.16) * 6.5, 2.0)) * 0.45;
-        float s = max(dot(d, normalize(uSunDir)), 0.0);
+        // beyond-the-blue 澄澈钴蓝天顶 + 双指数海天透亮光带
+        col = mix(uHorizon, uZenith, 1.0 - exp(-hh * 5.6));
+        col += uHorizon * 0.24 * exp(-hh * 20.0) * (1.0 - uNight * 0.72) * uCloudMix;
+
+        float s = max(dot(d, sDir), 0.0);
         float sunVis = clamp(1.0 - uNight * 2.2, 0.0, 1.0);
+
+        // 太阳前向大气散射宽晕 + 暮霞珊瑚橙光带
         if (sunVis > 0.0) {
-          float sunDisc = smoothstep(0.99915, 0.99945, s);
-          float sunCorona = smoothstep(0.9972, 0.9992, s);
-          float sunHalo = pow(s, 14.0);
-          vec3 sCol = uSunColor * 1.4;
-          col += (sCol * sunDisc * 15.0 + sCol * sunCorona * 2.4 + sCol * sunHalo * 0.30) * sunVis;
-          col += uSunColor * uHaze * exp(-abs(h) * 8.5) * (0.40 + 0.60 * pow(s, 2.0)) * sunVis;
+          col += uSunColor * pow(s, 7.5) * (0.24 + uHaze * 0.28) * sunVis * (1.0 - uRain * 0.72) * uCloudMix;
+          col += vec3(0.56, 0.18, 0.14) * uHaze * exp(-pow((hh - 0.10) * 6.0, 2.0)) * 0.58 * uCloudMix;
+          col += vec3(0.28, 0.09, 0.24) * uHaze * exp(-pow((hh - 0.24) * 4.5, 2.0)) * 0.42 * uCloudMix;
         }
+
+        // 主世界天穹远景层积云与高空丝缕卷云（参考 beyond-the-blue clouds.js：暖奶油向阳面 + 钴蓝云底 + 银边前向散射）
+        if (uCloudMix > 0.01) {
+          vec2 p = d.xz / (hh + 0.15);
+          // 1) 高空羽状细卷云（cirrus streaks）
+          vec2 cUv = vec2(p.x * 0.62 + p.y * 0.28, p.y * 1.45) + vec2(uTime * 0.004, -uTime * 0.002);
+          float warp = fbmSky(cUv * 0.85);
+          float cir = fbmSky(cUv * 1.55 + vec2(warp * 0.9, -warp * 0.4));
+          float cirMask = smoothstep(0.55 - uRain * 0.12, 0.86, cir) * exp(-pow((hh - 0.30) * 2.8, 2.0)) * smoothstep(0.03, 0.18, hh);
+          vec3 cirCol = mix(vec3(0.88, 0.94, 1.0), uSunColor * 1.18, 0.35 + uHaze * 0.55);
+          cirCol = mix(cirCol, vec3(0.22, 0.30, 0.48), uNight * 0.85);
+          col = mix(col, cirCol, cirMask * 0.42 * (1.0 - uRain * 0.35) * uCloudMix);
+
+          // 2) 地平线远山般绵延的淡雅积云带（顺滑衔接空中积云层，消融硬边天际线）
+          vec2 hUv = p * 0.88 + vec2(uTime * 0.008, uTime * 0.003);
+          float hDens = fbmSky(hUv);
+          float hTop = fbmSky(hUv + sDir.xz * 0.14);
+          float hBelt = exp(-pow((hh - 0.085) * 9.5, 2.0)) * smoothstep(0.005, 0.06, hh);
+          float hAlpha = smoothstep(0.47 - uRain * 0.14, 0.78, hDens) * hBelt;
+          float hLit = clamp(0.54 + (hDens - hTop) * 2.6 + pow(s, 3.0) * 0.25, 0.0, 1.0);
+          vec3 cLitCol = mix(vec3(1.06, 1.04, 1.01), uSunColor * 1.16, 0.28 + uHaze * 0.58);
+          vec3 cShadeCol = mix(vec3(0.18, 0.37, 0.68), vec3(0.36, 0.20, 0.38), uHaze * 0.82);
+          cShadeCol = mix(cShadeCol, vec3(0.22, 0.26, 0.34), uRain * 0.72);
+          vec3 hCloudCol = mix(cShadeCol, cLitCol, hLit);
+          hCloudCol += uSunColor * pow(s, 6.0) * (1.0 - hLit * 0.5) * 0.38 * sunVis;
+          hCloudCol = mix(hCloudCol, vec3(0.12, 0.18, 0.34), uNight * 0.86);
+          col = mix(col, hCloudCol, hAlpha * 0.68 * uCloudMix);
+        }
+
+        // 太阳本体与外日冕
+        if (sunVis > 0.0) {
+          float sunDisc = smoothstep(0.99918, 0.99946, s);
+          float sunCorona = smoothstep(0.9968, 0.9992, s);
+          float sunHalo = pow(s, 18.0);
+          vec3 sCol = uSunColor * 1.45;
+          float clear = 1.0 - uRain * 0.78;
+          col += (sCol * sunDisc * 16.0 + sCol * sunCorona * 2.6 + sCol * sunHalo * 0.36) * sunVis * clear;
+          col += uSunColor * uHaze * exp(-abs(h) * 8.0) * (0.42 + 0.58 * pow(s, 2.0)) * sunVis * uCloudMix;
+        }
+
         // 夜空：淡雅银河丝带 + 多色闪烁星辰 + 带月海纹理的锐利圆月
         if (uNight > 0.01) {
+          float starFade = pow(uNight, 1.85);
           float milky = exp(-pow((d.x * 0.72 - d.z * 0.69 + d.y * 0.25) * 4.5, 2.0));
           float mwCloud = 0.55 + 0.45 * sin(d.x * 18.0 + d.z * 14.0) * cos(d.y * 15.0 - d.x * 11.0);
-          col += vec3(0.08, 0.11, 0.22) * milky * mwCloud * uNight * smoothstep(0.05, 0.35, hh);
+          col += vec3(0.08, 0.11, 0.22) * milky * mwCloud * starFade * smoothstep(0.06, 0.36, hh);
 
           float h1 = hash13(floor(d * 260.0));
           float h2 = hash13(floor(d * 105.0) + 7.0);
           float tw = 0.70 + 0.30 * sin(uTime * 2.8 + h1 * 90.0);
           vec3 starHue = mix(vec3(0.78, 0.88, 1.0), vec3(1.0, 0.92, 0.76), fract(h1 * 37.0));
           float stars = step(0.9980, h1) * 0.88 + step(0.99955, h2) * 1.9;
-          col += starHue * stars * uNight * tw * smoothstep(0.02, 0.16, hh);
+          col += starHue * stars * starFade * tw * smoothstep(0.08, 0.26, hh);
 
-          vec3 mDir = normalize(uMoonDir);
           float m = max(dot(d, mDir), 0.0);
           float moonDisc = smoothstep(0.99905, 0.99935, m);
           float maria = 0.82 + 0.18 * sin(d.x * 110.0 + d.y * 95.0) * cos(d.z * 105.0 - d.y * 85.0);
-          col += vec3(0.92, 0.95, 1.0) * moonDisc * maria * uNight * 2.6;   // 锐利带月海纹理圆月
-          col += vec3(0.65, 0.78, 1.0) * pow(m, 42.0) * uNight * 0.32;     // 银蓝月晕
+          col += vec3(0.92, 0.95, 1.0) * moonDisc * maria * starFade * 2.6;   // 锐利带月海纹理圆月
+          col += vec3(0.65, 0.78, 1.0) * pow(m, 42.0) * starFade * 0.32;     // 银蓝月晕
         }
       } else {
         col = mix(uHorizon, uGround, pow(clamp(-h, 0.0, 1.0), 0.6));
       }
       col = ACESFilm(col);
       col = pow(col, vec3(1.0 / 2.2));
-      /* 8 位色深下，这样大面积的平滑渐变很容易被量化成一道道横向条纹
-         （天空和远处水面都会中招）。加半个色阶的随机抖动把台阶打散。 */
+      /* 8 位色深下，大面积平滑渐变容易产生横向色带，加微弱抖动打散台阶 */
       float dither = (hash13(vec3(gl_FragCoord.xy, 0.5)) - 0.5) * (1.5 / 255.0);
       gl_FragColor = vec4(col + dither, 1.0);
     }`
@@ -5380,113 +5550,85 @@ function snapShadowToTexel(p, dir) {
   };
 }
 
-// —— 经典体素大尺度方块云（多变种、低密度、轻盈半透明，背景 100% 纯净透明绝无雾蒙蒙）——
+// —— beyond-the-blue 风格光学积云与卷云场（无缝周期 FBM + 定向体积自阴影 + 银边前向散射）——
 function makeVoxelCloudTexture() {
-  const W = 256, H = 256;
-  const cv = document.createElement('canvas');
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, W, H);
+  const N = 256;
+  // 构建周期整数格点噪声（保证 256x256 四周 100% 无缝平铺）
+  function makePeriodicNoise(seed, freq) {
+    const rnd = mulberry32(seed);
+    const tbl = new Float32Array(freq * freq);
+    for (let i = 0; i < tbl.length; i++) tbl[i] = rnd();
+    return function sample(u, v) {
+      const fx = ((u * freq) % freq + freq) % freq;
+      const fy = ((v * freq) % freq + freq) % freq;
+      const x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const x1 = (x0 + 1) % freq, y1 = (y0 + 1) % freq;
+      const tx = fx - x0, ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const n00 = tbl[y0 * freq + x0], n10 = tbl[y0 * freq + x1];
+      const n01 = tbl[y1 * freq + x0], n11 = tbl[y1 * freq + x1];
+      return (n00 * (1 - sx) + n10 * sx) * (1 - sy) + (n01 * (1 - sx) + n11 * sx) * sy;
+    };
+  }
+  const n1 = makePeriodicNoise(20241029, 4);
+  const n2 = makePeriodicNoise(20241031, 8);
+  const n3 = makePeriodicNoise(20241103, 16);
+  const n4 = makePeriodicNoise(20241107, 32);
+  const nW = makePeriodicNoise(20241111, 6);
+  const nC = makePeriodicNoise(20241117, 12);
 
-  const grid = new Uint8Array(W * H);
-  const rnd = mulberry32(20241029);
+  const height = new Float32Array(N * N);
+  const cirrus = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) {
+    const v = y / N;
+    for (let x = 0; x < N; x++) {
+      const u = x / N;
+      // 柔和域扭曲，形成浑厚蓬勃的夏日积云簇与通透晴空留白
+      const wx = (nW(u, v) - 0.5) * 0.085;
+      const wy = (nW(u + 0.37, v + 0.61) - 0.5) * 0.085;
+      const su = u + wx, sv = v + wy;
+      const f = n1(su, sv) * 0.50 + n2(su, sv) * 0.30 + n3(su, sv) * 0.14 + n4(su, sv) * 0.06;
+      // 蓬松花椰菜状云顶抬升（留出更多澄澈晴空间隙，突出立体厚云团轮廓）
+      const billow = Math.max(0, (f - 0.48) / 0.52);
+      const sculpted = Math.pow(billow, 0.76) * (0.76 + 0.24 * n3(u + 0.2, v - 0.15));
+      height[y * N + x] = Math.min(1, sculpted);
 
-  // 盖印多样化云簇（模式 0:椭圆多峰, 1:长条风剪, 2:阶梯台阶, 3:蓬松小团）
-  function stamp(cx, cy, rw, rh, mode) {
-    for (let dy = -rh; dy <= rh; dy++) {
-      for (let dx = -rw; dx <= rw; dx++) {
-        let hit = false;
-        const nx = dx / rw, ny = dy / rh;
-        if (mode === 0) { // 椭圆多峰
-          hit = (nx * nx + ny * ny) <= (0.88 + (rnd() - 0.5) * 0.22);
-        } else if (mode === 1) { // 扁平长条层云
-          hit = Math.abs(ny) <= 0.48 && Math.abs(nx) <= (0.92 + (rnd() - 0.5) * 0.16);
-        } else if (mode === 2) { // 阶梯多层台阶
-          hit = (Math.abs(nx) + Math.abs(ny) * 0.75) <= (0.95 + (rnd() - 0.5) * 0.18);
-        } else if (mode === 3) { // 蓬松轻盈小团
-          hit = (nx * nx + ny * ny) <= (0.75 + (rnd() - 0.5) * 0.28);
-        }
-        if (hit) {
-          const x = (cx + dx + W) % W, y = (cy + dy + H) % H;
-          grid[y * W + x] = 1;
-        }
-      }
+      // 纤细羽毛状卷云丝缕纹理
+      const cw = (nC(u, v) - 0.5) * 0.12;
+      const cVal = n2(u + cw, v * 2.0) * 0.58 + n3(u + cw * 0.6, v * 2.0) * 0.28 + n4(u, v * 2.0) * 0.14;
+      cirrus[y * N + x] = Math.min(1, Math.max(0, (cVal - 0.43) / 0.57));
     }
   }
 
-  // 0. 天顶与坐标原点核心云团（确保头顶与近处上空无论何时永远有云飘拂）
-  stamp(0, 0, 24, 12, 0);
-  stamp(128, 128, 28, 15, 2);
-  stamp(0, 128, 22, 11, 3);
-  stamp(128, 0, 25, 12, 1);
-
-  // 1. 宏大复合积云群（左上区域）：多层体素凸起与厚实云基
-  stamp(42, 50, 32, 16, 0);
-  stamp(60, 42, 22, 18, 2);
-  stamp(28, 56, 18, 11, 3);
-  stamp(52, 60, 16, 9, 0);
-
-  // 2. 细长水平风剪层积云带（右上区域）：流线型飘逸横带
-  stamp(180, 42, 42, 9, 1);
-  stamp(198, 48, 24, 7, 1);
-  stamp(160, 38, 14, 6, 3);
-
-  // 3. 错落复合积云山（中央偏南）：错落有致的多峰山形云
-  stamp(125, 130, 28, 15, 2);
-  stamp(142, 138, 20, 12, 0);
-  stamp(108, 124, 15, 9, 3);
-
-  // 4. 游弋宽幅云朵（右下区域）：宽大起伏云岛
-  stamp(210, 175, 34, 14, 0);
-  stamp(226, 182, 18, 10, 2);
-  stamp(190, 170, 16, 8, 3);
-
-  // 5. 飘浮中型阶梯云（左下区域）：不对称多台阶
-  stamp(55, 190, 22, 13, 2);
-  stamp(72, 198, 15, 9, 0);
-
-  // 6. 散落棉花糖孤云（点缀在广袤天幕空间）：错落自然不重复
-  stamp(110, 52, 14, 7, 3);
-  stamp(240, 105, 15, 8, 3);
-  stamp(15, 128, 13, 7, 0);
-  stamp(120, 220, 16, 8, 1);
-  stamp(168, 225, 12, 6, 3);
-  stamp(85, 240, 10, 5, 0);
-
-  // 绘制立体分层体素云：纯白向阳厚云心 + 柔和受光云肩 + 底部天青云影 + 像素级明暗层次
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      if (grid[y * W + x]) {
-        const up1 = grid[((y - 1 + H) % H) * W + x];
-        const up2 = grid[((y - 2 + H) % H) * W + x];
-        const dn1 = grid[((y + 1) % H) * W + x];
-        const dn2 = grid[((y + 2) % H) * W + x];
-        const lt1 = grid[y * W + ((x - 1 + W) % W)];
-        const rt1 = grid[y * W + ((x + 1) % W)];
-        const core = up1 && dn1 && lt1 && rt1;
-        if (!up1 || !lt1) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.92)'; // 向阳亮白边缘高光
-        } else if (!dn1) {
-          ctx.fillStyle = 'rgba(182, 202, 232, 0.62)'; // 云底柔和阴影
-        } else if (!dn2) {
-          ctx.fillStyle = 'rgba(214, 228, 246, 0.74)'; // 云底过渡阴影带
-        } else if (core && up2 && ((x * 3 + y * 5) & 7) === 0) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.90)'; // 云心微凸亮块
-        } else {
-          ctx.fillStyle = 'rgba(244, 248, 255, 0.80)'; // 云体主层
-        }
-        ctx.fillRect(x, y, 1, 1);
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const idx = y * N + x;
+      const h = height[idx];
+      // 沿斜向日照路径采样 4 步，预烘焙体积云内部自阴影厚度
+      let occ = 0;
+      for (let s = 1; s <= 4; s++) {
+        const sx = (x + s * 3) % N;
+        const sy = (y - s * 2 + N) % N;
+        occ += Math.max(0, height[sy * N + sx] - h * 0.82) * (1.15 - s * 0.20);
       }
+      const light = Math.max(0, Math.min(1, 0.72 + h * 0.38 - occ * 0.85));
+      // 边缘稀薄半透区产生明亮前向散射银边
+      const rim = Math.max(0, Math.min(1, (1.0 - h) * Math.min(1, h * 3.8) * 1.45));
+      const p = idx * 4;
+      data[p] = Math.round(h * 255);
+      data[p + 1] = Math.round(light * 255);
+      data[p + 2] = Math.round(rim * 255);
+      data[p + 3] = Math.round(cirrus[idx] * 255);
     }
   }
-
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.magFilter = THREE.NearestFilter; // 保证像素级体素方块感
-  tex.minFilter = THREE.NearestFilter;
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(6, 6);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -5507,35 +5649,101 @@ const cloudFragment = /* glsl */`
   uniform vec3 uColor;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
+  uniform vec3 uHorizon;
   uniform float uOpacity;
   uniform float uWarm;
+  uniform float uNight;
+  uniform float uRain;
+  uniform float uIsCirrus;
   varying vec2 vUv;
   varying vec3 vLocal;
+
+  vec3 ACESFilm(vec3 c) {
+    return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+  }
+
   void main() {
-    vec4 tex = texture2D(uMap, vUv * uRepeat + uOffset);
-    if (tex.a < 0.05) discard;
-    // 径向远景平滑渐隐：彻底消除云平面在天边切出的生硬方框边界
+    vec2 uv = vUv * uRepeat + uOffset;
     float dist = length(vLocal.xz);
-    float edgeFade = 1.0 - smoothstep(420.0, 1480.0, dist);
+    float edgeFade = 1.0 - smoothstep(380.0, 1480.0, dist);
     if (edgeFade < 0.01) discard;
-    // 迎向太阳方向的云层泛起柔和银边 / 暮霞金边
-    vec3 dir = normalize(vec3(vLocal.x, 82.0, vLocal.z));
-    float sDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    vec3 col = tex.rgb * uColor;
-    col += uSunColor * pow(sDot, 5.0) * (0.14 + uWarm * 0.28);
-    gl_FragColor = vec4(col, tex.a * uOpacity * edgeFade);
+
+    vec3 sDir = normalize(uSunDir);
+    vec3 viewDir = normalize(vec3(vLocal.x, uIsCirrus > 0.5 ? 156.0 : 122.0, vLocal.z));
+    float sDot = max(dot(viewDir, sDir), 0.0);
+    float sunVis = clamp(1.0 - uNight * 2.0, 0.0, 1.0);
+
+    vec3 col;
+    float alpha;
+    if (uIsCirrus > 0.5) {
+      // 高空风剪丝缕卷云（anisotropic stretched wispy veil）
+      vec2 cUv = vec2(uv.x * 0.45 + uv.y * 0.24, uv.y * 1.85);
+      float c1 = texture2D(uMap, cUv).a;
+      float c2 = texture2D(uMap, cUv * 1.7 + vec2(0.31, -0.17)).a;
+      float wisp = clamp(c1 * 0.68 + c2 * 0.32, 0.0, 1.0);
+      float mask = smoothstep(0.18 - uRain * 0.08, 0.78, wisp);
+      if (mask < 0.01) discard;
+      vec3 cirLit = mix(vec3(1.02, 1.03, 1.05), uSunColor * 1.20, uWarm * 0.65);
+      vec3 cirShade = mix(vec3(0.44, 0.62, 0.88), vec3(0.46, 0.24, 0.42), uWarm * 0.72);
+      col = mix(cirShade, cirLit, smoothstep(0.15, 0.85, wisp)) * uColor;
+      col += uSunColor * pow(sDot, 4.5) * 0.34 * sunVis;
+      col = mix(col, vec3(0.14, 0.20, 0.36), uNight * 0.82);
+      alpha = mask * uOpacity * (1.0 - uRain * 0.45) * edgeFade;
+    } else {
+      // 主积云层：R=蓬松云高, G=太阳光程透射度, B=银边散射
+      vec4 cMain = texture2D(uMap, uv);
+      vec2 sunOff = sDir.xz * 0.0085;
+      float hSun = texture2D(uMap, uv + sunOff).r;
+      float dens = cMain.r;
+      // 下雨阴天适度扩张云覆盖范围并加深底部蓝灰阴影
+      float densAdj = clamp(dens + uRain * 0.20, 0.0, 1.0);
+      float mask = smoothstep(0.04, 0.56, densAdj);
+      if (mask < 0.01) discard;
+
+      // 动态日光梯度的真实 3D 云顶受光 vs 云底蓝影
+      float slopeLit = clamp(0.54 + (dens - hSun) * 3.1 + (1.0 - dist / 1500.0) * 0.08, 0.0, 1.0);
+      float lit = clamp(mix(cMain.g, slopeLit, 0.58) * (1.0 - uRain * 0.36), 0.0, 1.0);
+
+      // beyond-the-blue 标志性云彩配色：奶油暖白受光顶 + 澄澈钴蓝阴影底 + 暮霞玫瑰紫影
+      vec3 litCol = mix(vec3(1.12, 1.09, 1.05), uSunColor * 1.26, 0.20 + uWarm * 0.72);
+      vec3 shadeDay = vec3(0.14, 0.34, 0.69);
+      vec3 shadeDusk = vec3(0.38, 0.20, 0.42);
+      vec3 shadeStorm = vec3(0.20, 0.25, 0.34);
+      vec3 shadeCol = mix(shadeDay, shadeDusk, uWarm * 0.82);
+      shadeCol = mix(shadeCol, shadeStorm, uRain * 0.78);
+
+      col = mix(shadeCol, litCol, smoothstep(0.12, 0.92, lit)) * mix(vec3(1.0), uColor, 0.35);
+      // 迎日方向的强银边 / 金边前向散射
+      float silverRim = cMain.b * pow(sDot, 5.0) * (0.48 + uWarm * 0.55) * sunVis * (1.0 - uRain * 0.65);
+      col += mix(vec3(0.98, 0.99, 1.02), uSunColor * 1.25, uWarm * 0.75) * silverRim;
+      // 夜晚切换为冷月银蓝云
+      col = mix(col, mix(vec3(0.08, 0.14, 0.28), vec3(0.24, 0.34, 0.54), lit), uNight * 0.86);
+      alpha = mask * uOpacity * mix(1.0, 1.08, uRain) * edgeFade;
+    }
+
+    // 远景大气空气透视，消融天边云层与地平线色彩落差
+    float aerial = smoothstep(320.0, 1280.0, dist);
+    col = mix(col, uHorizon, aerial * 0.62);
+    col = ACESFilm(col);
+    col = pow(col, vec3(1.0 / 2.2));
+    float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * (1.2 / 255.0);
+    gl_FragColor = vec4(col + dither, clamp(alpha, 0.0, 0.96));
   }
 `;
 const cloudMat = new THREE.ShaderMaterial({
   uniforms: {
     uMap: { value: cloudTex },
-    uRepeat: { value: new THREE.Vector2(6, 6) },
+    uRepeat: { value: new THREE.Vector2(3.6, 3.6) },
     uOffset: { value: new THREE.Vector2(0, 0) },
     uColor: { value: new THREE.Color(0xffffff) },
     uSunColor: { value: new THREE.Color(0xffe9c8) },
     uSunDir: { value: sunDir },
-    uOpacity: { value: 0.90 },
+    uHorizon: { value: new THREE.Color(0x88c8ea) },
+    uOpacity: { value: 0.92 },
     uWarm: { value: 0.0 },
+    uNight: { value: 0.0 },
+    uRain: { value: 0.0 },
+    uIsCirrus: { value: 0.0 },
   },
   vertexShader: cloudVertex,
   fragmentShader: cloudFragment,
@@ -5557,10 +5765,11 @@ const cloudMatHigh = cloudMat.clone();
 cloudMatHigh.uniforms = THREE.UniformsUtils.clone(cloudMat.uniforms);
 cloudMatHigh.uniforms.uMap.value = cloudTex;
 cloudMatHigh.uniforms.uSunDir.value = sunDir;
-cloudMatHigh.uniforms.uRepeat.value.set(4.2, 4.2);
-cloudMatHigh.uniforms.uOpacity.value = 0.34;
+cloudMatHigh.uniforms.uRepeat.value.set(3.2, 3.2);
+cloudMatHigh.uniforms.uOpacity.value = 0.42;
+cloudMatHigh.uniforms.uIsCirrus.value = 1.0;
 const cloudMeshHigh = new THREE.Mesh(cloudGeo, cloudMatHigh);
-cloudMeshHigh.position.y = 214;
+cloudMeshHigh.position.y = 220;
 cloudMeshHigh.frustumCulled = false;
 scene.add(cloudMeshHigh);
 
@@ -5610,21 +5819,25 @@ function updateEnvironment(t) {
     hemi.intensity = Math.max(hemi.intensity, 1.8);
   }
 
-  // 天空：电影级青蔚晴空 + 暖橙玫紫晨昏霞光 + 深邃星夜
-  skyMat.uniforms.uZenith.value.setRGB(lerp(0.012, 0.09, day), lerp(0.022, 0.34, day), lerp(0.065, 0.88, day));
-  const hr = Math.min(1, lerp(0.04, 0.36, day) + warm * 0.44);
-  const hg = Math.min(1, lerp(0.055, 0.64, day) + warm * 0.14);
-  const hb = Math.max(0, lerp(0.11, 0.94, day) - warm * 0.24);
+  // 天空：beyond-the-blue 式湛蓝钴天顶 + 透亮碧青地平线 + 暖珊瑚桃橙暮霞 + 星夜
+  const zR = lerp(0.010, 0.048, day) * (1 - precip * 0.35);
+  const zG = lerp(0.020, 0.280, day) * (1 - precip * 0.30);
+  const zB = lerp(0.062, 0.880, day) * (1 - precip * 0.32);
+  skyMat.uniforms.uZenith.value.setRGB(zR, zG, zB);
+  const hr = Math.min(1, lerp(0.038, 0.30, day) * (1 - precip * 0.25) + warm * 0.58 * (1 - precip * 0.5));
+  const hg = Math.min(1, lerp(0.052, 0.66, day) * (1 - precip * 0.22) + warm * 0.03 * (1 - precip * 0.5));
+  const hb = Math.max(0, lerp(0.110, 0.94, day) * (1 - precip * 0.20) - warm * 0.42 * (1 - precip * 0.4));
   skyMat.uniforms.uHorizon.value.setRGB(hr, hg, hb);
   skyMat.uniforms.uNight.value = night;
   skyMat.uniforms.uSunColor.value.copy(sun.color);
-  skyMat.uniforms.uHaze.value = warm * 0.82 * (1 - precip * 0.6);
+  skyMat.uniforms.uHaze.value = warm * 0.88 * (1 - precip * 0.65);
+  skyMat.uniforms.uCloudMix.value = (inNether || inEnd) ? 0.0 : 1.0;
+  skyMat.uniforms.uRain.value = precip;
 
   // 雾：与地平线同源、略微偏向天顶，更像大气散射
-  FOG_COLOR.copy(skyMat.uniforms.uHorizon.value).lerp(skyMat.uniforms.uZenith.value, 0.18);
+  FOG_COLOR.copy(skyMat.uniforms.uHorizon.value).lerp(skyMat.uniforms.uZenith.value, 0.14);
 
-  /* 环境光跟随天光染色：日出日落时阴影带暖调、夜晚带冷蓝，
-     而不是一片恒定的暖白把"光照氛围"抹平。 */
+  /* 环境光跟随天光染色：日出日落时阴影带暖调、夜晚带冷蓝 */
   ambient.color.copy(skyMat.uniforms.uHorizon.value).lerp(_ambientNeutral, 0.45);
 
   if (inNether) {
@@ -5643,6 +5856,7 @@ function updateEnvironment(t) {
     skyMat.uniforms.uHorizon.value.setRGB(0.32, 0.06, 0.04);
     skyMat.uniforms.uNight.value = 0.0;
     skyMat.uniforms.uHaze.value = 0.0;
+    skyMat.uniforms.uCloudMix.value = 0.0;
     FOG_COLOR.setRGB(0.30, 0.055, 0.04);
   } else if (inEnd) {
     // 末地异次元氛围：深邃紫靛无尽星幕、清冷淡紫虚空星光与幽玄星云雾
@@ -5660,26 +5874,37 @@ function updateEnvironment(t) {
     skyMat.uniforms.uHorizon.value.setRGB(0.10, 0.055, 0.18);
     skyMat.uniforms.uNight.value = 1.0;
     skyMat.uniforms.uHaze.value = 0.0;
+    skyMat.uniforms.uCloudMix.value = 0.0;
     FOG_COLOR.setRGB(0.09, 0.05, 0.16);
   }
 
-  // 水面材质环境更新
-  waterMat.uniforms.uSkyTop.value.setRGB(lerp(0.012, 0.12, day), lerp(0.022, 0.38, day), lerp(0.06, 0.84, day));
+  // 水面材质环境更新（与天穹色彩同频共振）
+  waterMat.uniforms.uSkyTop.value.setRGB(zR, zG, zB);
   waterMat.uniforms.uSkyBottom.value.setRGB(hr, hg, hb);
   waterMat.uniforms.uSunColor.value.copy(sun.color);
   waterMat.uniforms.uNight.value = night;
+  waterMat.uniforms.uHaze.value = warm * 0.88 * (1 - precip * 0.65);
+  waterMat.uniforms.uRain.value = precip;
 
-  /* 双层云同步天光染色：白天雪白透亮，日出日落染金橙，夜晚冷蓝银灰 */
-  cloudMat.color.setRGB(lerp(0.32, 1.0, day), lerp(0.36, 1.0, day), lerp(0.54, 1.0, day));
+  /* 双层光学云同步天光染色 */
+  cloudMat.color.setRGB(lerp(0.55, 1.0, day), lerp(0.60, 1.0, day), lerp(0.78, 1.0, day));
   if (warm > 0) {
-    cloudMat.color.r = Math.min(1, cloudMat.color.r + warm * 0.32);
-    cloudMat.color.g = Math.min(1, cloudMat.color.g + warm * 0.11);
+    cloudMat.color.r = Math.min(1, cloudMat.color.r + warm * 0.22);
+    cloudMat.color.g = Math.min(1, cloudMat.color.g + warm * 0.08);
   }
   cloudMat.uniforms.uSunColor.value.copy(sun.color);
+  cloudMat.uniforms.uHorizon.value.copy(skyMat.uniforms.uHorizon.value);
   cloudMat.uniforms.uWarm.value = warm;
+  cloudMat.uniforms.uNight.value = night;
+  cloudMat.uniforms.uRain.value = precip;
+
   cloudMatHigh.uniforms.uColor.value.copy(cloudMat.color);
   cloudMatHigh.uniforms.uSunColor.value.copy(sun.color);
+  cloudMatHigh.uniforms.uHorizon.value.copy(skyMat.uniforms.uHorizon.value);
   cloudMatHigh.uniforms.uWarm.value = warm;
+  cloudMatHigh.uniforms.uNight.value = night;
+  cloudMatHigh.uniforms.uRain.value = precip;
+
   cloudMesh.visible = !inNether && !inEnd;
   cloudMeshHigh.visible = !inNether && !inEnd;
 }
