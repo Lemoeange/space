@@ -9182,6 +9182,82 @@ function enqueueAround(x, y, z) {
   enqueueWater(x, y + 1, z); enqueueWater(x, y - 1, z);
   enqueueWater(x, y, z + 1); enqueueWater(x, y, z - 1);
 }
+const _wDir = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const _wSeen = new Uint8Array(81);
+const _wQx = new Int32Array(81);
+const _wQz = new Int32Array(81);
+const _wQd = new Uint8Array(81);
+
+function canWaterEnter(x, y, z) {
+  return y >= 0 && y < HEIGHT &&
+    world.getBlock(x, y, z) === B.AIR &&
+    world.chunkLoaded(Math.floor(x / 16), Math.floor(z / 16));
+}
+
+function isWaterSupported(x, y, z) {
+  if (y <= 0) return true;
+  const below = world.getBlock(x, y - 1, z);
+  return below !== B.AIR && below !== B.WATER;
+}
+
+function isDropBelow(x, y, z) {
+  if (y <= 0) return false;
+  const below = world.getBlock(x, y - 1, z);
+  return below === B.AIR || below === B.WATER;
+}
+
+// 沿着方向 i 查找最近悬崖/下陷落差的距离（最多探测 maxSteps 格），参考原版 MC 水流寻路
+function dropDistInDir(sx, sy, sz, dx0, dz0, maxSteps) {
+  const nx = sx + dx0, nz = sz + dz0;
+  if (!canWaterEnter(nx, sy, nz)) return 99;
+  if (isDropBelow(nx, sy, nz)) return 1;
+  if (maxSteps <= 1) return 99;
+  _wSeen.fill(0);
+  _wSeen[4 * 9 + 4] = 1;
+  _wSeen[(4 + dz0) * 9 + (4 + dx0)] = 1;
+  let head = 0, tail = 0;
+  _wQx[tail] = nx; _wQz[tail] = nz; _wQd[tail] = 1; tail++;
+  while (head < tail) {
+    const cx = _wQx[head], cz = _wQz[head], cd = _wQd[head];
+    head++;
+    if (cd >= maxSteps) continue;
+    for (let i = 0; i < 4; i++) {
+      const tx = cx + _wDir[i][0], tz = cz + _wDir[i][1];
+      const rx = tx - sx + 4, rz = tz - sz + 4;
+      if (rx < 0 || rx >= 9 || rz < 0 || rz >= 9) continue;
+      const si = rz * 9 + rx;
+      if (_wSeen[si]) continue;
+      _wSeen[si] = 1;
+      if (!canWaterEnter(tx, sy, tz)) continue;
+      if (isDropBelow(tx, sy, tz)) return cd + 1;
+      if (cd + 1 < maxSteps && tail < 81) {
+        _wQx[tail] = tx; _wQz[tail] = tz; _wQd[tail] = cd + 1; tail++;
+      }
+    }
+  }
+  return 99;
+}
+
+// 计算水平流动允许掩码：周边存在悬崖/下陷缺口时，只朝距离最短的缺口方向倾泻
+function getFlowMask(x, y, z) {
+  const maxSteps = inNether ? 2 : 4;
+  let minD = 99;
+  const d0 = dropDistInDir(x, y, z, 1, 0, maxSteps); if (d0 < minD) minD = d0;
+  const d1 = dropDistInDir(x, y, z, -1, 0, maxSteps); if (d1 < minD) minD = d1;
+  const d2 = dropDistInDir(x, y, z, 0, 1, maxSteps); if (d2 < minD) minD = d2;
+  const d3 = dropDistInDir(x, y, z, 0, -1, maxSteps); if (d3 < minD) minD = d3;
+  if (minD > maxSteps) {
+    return (canWaterEnter(x + 1, y, z) ? 1 : 0)
+         | (canWaterEnter(x - 1, y, z) ? 2 : 0)
+         | (canWaterEnter(x, y, z + 1) ? 4 : 0)
+         | (canWaterEnter(x, y, z - 1) ? 8 : 0);
+  }
+  return (d0 === minD ? 1 : 0)
+       | (d1 === minD ? 2 : 0)
+       | (d2 === minD ? 4 : 0)
+       | (d3 === minD ? 8 : 0);
+}
+
 function waterStep(x, y, z) {
   const L = world.getWater(x, y, z);
   if (L === 0) return;
@@ -9201,62 +9277,59 @@ function waterStep(x, y, z) {
     }
   }
 
-  // 流动水断流检测 (L < 8)：若失去上游水源供给，则退水消失
-  if (L < 8) {
-    const aboveW = world.getWater(x, y + 1, z);
-    if (aboveW === 0) {
-      let maxNeighbor = 0;
-      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-      for (const [dx, dz] of dirs) {
-        const nw = world.getWater(x + dx, y, z + dz);
+  // 流动水断流检测 (L < 8)：仅接收“有支撑且确实流向自己”的高水位上游供给，失去上游供给或改道时立刻退水
+  const aboveW = world.getWater(x, y + 1, z);
+  if (L < 8 && aboveW === 0) {
+    let maxNeighbor = 0;
+    for (let i = 0; i < 4; i++) {
+      const nx = x + _wDir[i][0], nz = z + _wDir[i][1];
+      const nw = world.getWater(nx, y, nz);
+      if (nw > L && isWaterSupported(nx, y, nz) && (getFlowMask(nx, y, nz) & (1 << (i ^ 1)))) {
         if (nw > maxNeighbor) maxNeighbor = nw;
       }
-      if (maxNeighbor <= L) {
-        // 无更高水流供给，断流消散
-        world.setWater(x, y, z, 0);
-        enqueueAround(x, y, z);
-        return;
-      } else if (maxNeighbor - 1 < L) {
-        world.setWater(x, y, z, maxNeighbor - 1);
-        enqueueAround(x, y, z);
-        return;
-      }
+    }
+    if (maxNeighbor <= L) {
+      world.setWater(x, y, z, 0);
+      enqueueAround(x, y, z);
+      return;
+    } else if (maxNeighbor - 1 < L) {
+      world.setWater(x, y, z, maxNeighbor - 1);
+      enqueueAround(x, y, z);
+      return;
     }
   }
 
-  const belowAir = world.getBlock(x, y - 1, z) === B.AIR;
-  const belowWater = world.getWater(x, y - 1, z);
+  // 若当前处于悬空状态（下方是空气或水柱）：水优先垂直下落，绝不在半空横向漫开形成悬空水帘
+  const belowAir = y > 0 && world.getBlock(x, y - 1, z) === B.AIR;
+  const belowWater = y > 0 ? world.getWater(x, y - 1, z) : 0;
   if (belowAir && belowWater === 0) {
-    if (L >= 8) {
-      // 源水（海洋/湖泊/放置的水源）：保持原位，向下生成流动水，避免连锁坍塌
-      world.setWater(x, y - 1, z, 7);
-      enqueueWater(x, y - 1, z);
-      // 源水继续参与下方的水平蔓延
-    } else {
-      const aboveW = world.getWater(x, y + 1, z);
-      if (aboveW > 0) {
-        world.setWater(x, y - 1, z, 7);
-        enqueueWater(x, y - 1, z);
-      } else {
-        // 流动水：整体下移
-        world.setWater(x, y, z, 0);
-        world.setWater(x, y - 1, z, L);
-        enqueueAround(x, y, z); enqueueAround(x, y - 1, z);
-        return;
-      }
+    world.setWater(x, y - 1, z, 7);
+    enqueueWater(x, y - 1, z);
+    // 刚发现下方出现落差时，唤醒水平高水位上游，使其及时收敛改道流向此缺口
+    for (let i = 0; i < 4; i++) {
+      const nx = x + _wDir[i][0], nz = z + _wDir[i][1];
+      if (world.getWater(nx, y, nz) > L) enqueueWater(nx, y, nz);
     }
   }
+  if (!isWaterSupported(x, y, z)) return;
+
   const minFlowLevel = inNether ? 3 : 1; // 下界岩浆更黏稠，水平蔓延距离略短于清水
   if (L > minFlowLevel) {
-    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-    for (const [dx, dz] of dirs) {
-      const nx = x + dx, nz = z + dz;
-      if (world.getBlock(nx, y, nz) === B.AIR && world.chunkLoaded(Math.floor(nx / 16), Math.floor(nz / 16))) {
-        const curW = world.getWater(nx, y, nz);
-        if (curW === 0 || curW < L - 1) {
-          world.setWater(nx, y, nz, L - 1);
-          enqueueWater(nx, y, nz);
+    const flowMask = getFlowMask(x, y, z);
+    for (let i = 0; i < 4; i++) {
+      const nx = x + _wDir[i][0], nz = z + _wDir[i][1];
+      if (flowMask & (1 << i)) {
+        if (canWaterEnter(nx, y, nz)) {
+          const curW = world.getWater(nx, y, nz);
+          if (curW === 0 || curW < L - 1) {
+            world.setWater(nx, y, nz, L - 1);
+            enqueueWater(nx, y, nz);
+          }
         }
+      } else {
+        // 未被选中的支路若残留低水位流动水（例如旁边刚挖出悬崖缺口），唤醒令其退水
+        const curW = world.getWater(nx, y, nz);
+        if (curW > 0 && curW < L) enqueueWater(nx, y, nz);
       }
     }
   }
