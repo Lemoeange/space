@@ -972,7 +972,12 @@ const B = {
   POISON_SPLASH_POTION:403, SWIFTNESS_SPLASH_POTION:404,
   LINGERING_HEALING_POTION:405, LINGERING_HARMING_POTION:406, PHANTOM_MEMBRANE:407,
   WITHER_ROSE:408, SEA_PICKLE:409, GLOW_LICHEN:410,
-  MOSS_BLOCK:411, MUD_BRICKS:412, POLISHED_DEEPSLATE:413, DEEPSLATE_TILES:414, COPPER_GRATE:415
+  MOSS_BLOCK:411, MUD_BRICKS:412, POLISHED_DEEPSLATE:413, DEEPSLATE_TILES:414, COPPER_GRATE:415,
+  OAK_SLAB:416, STONE_SLAB:417, STONE_BRICK_SLAB:418, DEEPSLATE_BRICK_SLAB:419,
+  OAK_FENCE:420, COBBLE_WALL:421, GLASS_PANE:422,
+  WHITE_CARPET:423, RED_CARPET:424, FLOWER_POT:425,
+  PRISMARINE_BRICKS:426, DARK_PRISMARINE:427, CUT_COPPER:428,
+  AMETHYST_CLUSTER:429, OAK_BOAT:430, SUSPICIOUS_STEW:431
 };
 
 function mulberry32(a) {
@@ -1615,6 +1620,7 @@ function makeAtlas() {
   T.fletchingTop = i++; T.fletchingSide = i++;
   T.brewingStand = i++; T.witherRose = i++; T.seaPickle = i++; T.glowLichen = i++;
   T.mossBlock = i++; T.mudBricks = i++; T.polishedDeepslate = i++; T.deepslateTiles = i++; T.copperGrate = i++;
+  T.prismarineBricks = i++; T.darkPrismarine = i++; T.cutCopper = i++; T.amethystCluster = i++; T.flowerPot = i++;
 
   function put(tile, x, y, r, g, b, a) {
     const px = (y * ATLAS_W + tile * TILE + x) * 4;
@@ -4587,6 +4593,54 @@ function makeAtlas() {
     else put(T.copperGrate, x, y, 0, 0, 0, 0);
   }
 
+  // 100. 海晶砖（神殿精琢青碧砖砌）
+  fill(T.prismarineBricks, [92, 168, 152], 14, 595);
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    if (y % 4 === 0 || (Math.floor(y / 4) % 2 === 0 ? x % 8 === 0 : x % 8 === 4)) put(T.prismarineBricks, x, y, 62, 126, 114);
+    else if (y % 4 === 1) put(T.prismarineBricks, x, y, 118, 194, 178);
+  }
+
+  // 101. 暗海晶石（深墨绿菱纹神殿砌块）
+  fill(T.darkPrismarine, [46, 86, 74], 10, 597);
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    const dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5);
+    if (x === 0 || y === 0 || x === 15 || y === 15) put(T.darkPrismarine, x, y, 30, 58, 50);
+    else if (Math.abs(dx + dy - 6.5) < 0.9) put(T.darkPrismarine, x, y, 72, 134, 112);
+    else if (dx + dy < 2.6) put(T.darkPrismarine, x, y, 62, 116, 98);
+  }
+
+  // 102. 切制铜块（四格工业精切暖铜）
+  fill(T.cutCopper, [196, 110, 74], 10, 599);
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    if (x === 0 || y === 0 || x === 8 || y === 8) put(T.cutCopper, x, y, 138, 72, 46);
+    else if (x === 1 || y === 1 || x === 9 || y === 9) put(T.cutCopper, x, y, 224, 142, 102);
+  }
+
+  // 103. 紫水晶簇（透空交叉璀璨紫晶尖刺）
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) put(T.amethystCluster, x, y, 0, 0, 0, 0);
+  const drawShard = (cx, by, h, w) => {
+    for (let dy = 0; dy < h; dy++) {
+      const span = Math.max(0, Math.round(w * (1 - dy / h)));
+      for (let dx = -span; dx <= span; dx++) {
+        const px = cx + dx, py = by - dy;
+        if (px < 0 || px >= TILE || py < 0 || py >= TILE) continue;
+        if (dy > h - 3) put(T.amethystCluster, px, py, 248, 228, 255, 255);
+        else if (dx < 0) put(T.amethystCluster, px, py, 206, 132, 248, 255);
+        else put(T.amethystCluster, px, py, 142, 72, 208, 255);
+      }
+    }
+  };
+  drawShard(8, 15, 13, 3);
+  drawShard(4, 15, 9, 2);
+  drawShard(12, 15, 10, 2);
+
+  // 104. 花盆（暖红陶外壁与盆口暗土）
+  fill(T.flowerPot, [164, 86, 62], 12, 603);
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    if (y <= 3) put(T.flowerPot, x, y, 184, 102, 76);
+    else if (y === 4) put(T.flowerPot, x, y, 118, 56, 38);
+  }
+
   ctx.putImageData(img, 0, 0);
   // 3D 渲染改用 2D 纹理数组（每 tile 独立一层，配合 RepeatWrapping 可让单个 tile 跨大四边形循环）
   const layers = ATLAS_TILES;
@@ -4861,6 +4915,20 @@ function _tileOfRaw(id) {
     case B.POLISHED_DEEPSLATE: return { top: atlas.T.polishedDeepslate, side: atlas.T.polishedDeepslate, bottom: atlas.T.polishedDeepslate };
     case B.DEEPSLATE_TILES: return { top: atlas.T.deepslateTiles, side: atlas.T.deepslateTiles, bottom: atlas.T.deepslateTiles };
     case B.COPPER_GRATE: return { top: atlas.T.copperGrate, side: atlas.T.copperGrate, bottom: atlas.T.copperGrate };
+    case B.OAK_SLAB: return { top: atlas.T.planks, side: atlas.T.planks, bottom: atlas.T.planks };
+    case B.STONE_SLAB: return { top: atlas.T.cobble, side: atlas.T.cobble, bottom: atlas.T.cobble };
+    case B.STONE_BRICK_SLAB: return { top: atlas.T.stoneBrick, side: atlas.T.stoneBrick, bottom: atlas.T.stoneBrick };
+    case B.DEEPSLATE_BRICK_SLAB: return { top: atlas.T.deepslateBricks, side: atlas.T.deepslateBricks, bottom: atlas.T.deepslateBricks };
+    case B.OAK_FENCE: return { top: atlas.T.planks, side: atlas.T.planks, bottom: atlas.T.planks };
+    case B.COBBLE_WALL: return { top: atlas.T.cobble, side: atlas.T.cobble, bottom: atlas.T.cobble };
+    case B.GLASS_PANE: return { top: atlas.T.glass, side: atlas.T.glass, bottom: atlas.T.glass };
+    case B.WHITE_CARPET: return { top: atlas.T.wool, side: atlas.T.wool, bottom: atlas.T.wool };
+    case B.RED_CARPET: return { top: atlas.T.redWool, side: atlas.T.redWool, bottom: atlas.T.redWool };
+    case B.FLOWER_POT: return { top: atlas.T.dirt, side: atlas.T.flowerPot, bottom: atlas.T.flowerPot };
+    case B.PRISMARINE_BRICKS: return { top: atlas.T.prismarineBricks, side: atlas.T.prismarineBricks, bottom: atlas.T.prismarineBricks };
+    case B.DARK_PRISMARINE: return { top: atlas.T.darkPrismarine, side: atlas.T.darkPrismarine, bottom: atlas.T.darkPrismarine };
+    case B.CUT_COPPER: return { top: atlas.T.cutCopper, side: atlas.T.cutCopper, bottom: atlas.T.cutCopper };
+    case B.AMETHYST_CLUSTER: return { top: atlas.T.amethystCluster, side: atlas.T.amethystCluster, bottom: atlas.T.amethystCluster };
     case B.CAMPFIRE: return { top: atlas.T.campfireTop, side: atlas.T.campfireSide, bottom: atlas.T.campfireSide };
     case B.DOOR: return { top: atlas.T.doorTop, side: atlas.T.doorBottom, bottom: atlas.T.doorBottom };
     case B.COBWEB: return { top: atlas.T.cobweb, side: atlas.T.cobweb, bottom: atlas.T.cobweb };
@@ -5955,10 +6023,13 @@ function populateBiomeChest(x, y, z, theme = 'prismarine') {
     { id: B.GLOWSTONE_DUST, count: 4 + Math.floor(rnd() * 8), prob: 0.60 },
   ] : [
     { id: B.PRISMARINE, count: 6 + Math.floor(rnd() * 10), prob: 0.85 },
+    { id: B.PRISMARINE_BRICKS, count: 4 + Math.floor(rnd() * 6), prob: 0.60 },
+    { id: B.DARK_PRISMARINE, count: 2 + Math.floor(rnd() * 4), prob: 0.45 },
     { id: B.SEA_LANTERN, count: 1 + Math.floor(rnd() * 3), prob: 0.65 },
     { id: B.EMERALD, count: 2 + Math.floor(rnd() * 4), prob: 0.70 },
     { id: B.GOLD_INGOT, count: 2 + Math.floor(rnd() * 5), prob: 0.65 },
     { id: B.AMETHYST_SHARD, count: 3 + Math.floor(rnd() * 6), prob: 0.55 },
+    { id: B.AMETHYST_CLUSTER, count: 1 + Math.floor(rnd() * 2), prob: 0.30 },
     { id: B.SPONGE, count: 1 + Math.floor(rnd() * 2), prob: 0.45 },
     { id: B.REGEN_POTION, count: 1, prob: 0.35 },
     { id: B.TRIDENT, count: 1, prob: 0.18 },
@@ -7909,7 +7980,7 @@ function isDynamicLightBlock(id) {
   return id === B.TORCH || id === B.SOUL_TORCH || id === B.JACK_O_LANTERN || id === B.GLOWSTONE ||
     id === B.CAMPFIRE || id === B.SOUL_CAMPFIRE || id === B.SEA_LANTERN || id === B.REDSTONE_LAMP_ON ||
     id === B.LANTERN || id === B.SOUL_LANTERN || id === B.END_ROD || id === B.SHROOMLIGHT ||
-    id === B.OCHRE_FROGLIGHT || id === B.VERDANT_FROGLIGHT || id === B.PEARLESCENT_FROGLIGHT || id === B.COPPER_BULB_ON || id === B.CONDUIT || id === B.SEA_PICKLE || id === B.GLOW_LICHEN;
+    id === B.OCHRE_FROGLIGHT || id === B.VERDANT_FROGLIGHT || id === B.PEARLESCENT_FROGLIGHT || id === B.COPPER_BULB_ON || id === B.CONDUIT || id === B.SEA_PICKLE || id === B.GLOW_LICHEN || id === B.AMETHYST_CLUSTER;
 }
 function restoreTorchLights(c) {
   const baseX = c.cx * 16, baseZ = c.cz * 16;
@@ -9036,7 +9107,7 @@ function buildChunkGeometry(c) {
           continue;
         }
         if (id === B.AIR) continue;
-        if (isTorch(id)) { pushCrossPlant(T, wx, y, wz, tileOf(id).top); continue; }
+        if (isTorch(id) || id === B.AMETHYST_CLUSTER) { pushCrossPlant(T, wx, y, wz, tileOf(id).top); continue; }
         if (isPetals(id)) { pushPetals(C, wx, y, wz, tileOf(id).top); continue; }
         if (isCrossPlant(id)) { pushCrossPlant(C, wx, y, wz, tileOf(id).top); continue; }
         if (isLadder(id)) { pushLadder(C, wx, y, wz, tileOf(id).side, getB); continue; }
@@ -9094,6 +9165,59 @@ function buildChunkGeometry(c) {
         if (id === B.LEVER || id === B.BUTTON) {
           const st = tileOf(id);
           pushSubBox(C, wx, y, wz, 0.30, 0.0, 0.30, 0.70, id === B.LEVER ? 0.55 : 0.22, 0.70, st.top, st.side, st.bottom, undergroundFactor(colTop, lx, lz, y, c.dim));
+          continue;
+        }
+        if (id === B.OAK_SLAB || id === B.STONE_SLAB || id === B.STONE_BRICK_SLAB || id === B.DEEPSLATE_BRICK_SLAB) {
+          const sl = tileOf(id);
+          pushSubBox(C, wx, y, wz, 0.0, 0.0, 0.0, 1.0, 0.5, 1.0, sl.top, sl.side, sl.bottom, undergroundFactor(colTop, lx, lz, y, c.dim));
+          continue;
+        }
+        if (id === B.WHITE_CARPET || id === B.RED_CARPET) {
+          const cp = tileOf(id);
+          pushSubBox(C, wx, y, wz, 0.0, 0.0, 0.0, 1.0, 0.0625, 1.0, cp.top, cp.side, cp.bottom, undergroundFactor(colTop, lx, lz, y, c.dim));
+          continue;
+        }
+        if (id === B.FLOWER_POT) {
+          const fp = tileOf(id);
+          const uPot = undergroundFactor(colTop, lx, lz, y, c.dim);
+          pushSubBox(C, wx, y, wz, 0.3125, 0.0, 0.3125, 0.6875, 0.375, 0.6875, fp.top, fp.side, fp.bottom, uPot);
+          continue;
+        }
+        if (id === B.OAK_FENCE || id === B.COBBLE_WALL) {
+          const ft = tileOf(id);
+          const uF = undergroundFactor(colTop, lx, lz, y, c.dim);
+          const isWall = (id === B.COBBLE_WALL);
+          const canConn = (nb) => nb === B.OAK_FENCE || nb === B.COBBLE_WALL || nb === B.DOOR || !isSeeThrough(nb);
+          if (isWall) {
+            pushSubBox(C, wx, y, wz, 0.25, 0.0, 0.25, 0.75, 1.0, 0.75, ft.top, ft.side, ft.bottom, uF);
+            if (canConn(getB(wx + 1, y, wz))) pushSubBox(C, wx, y, wz, 0.75, 0.0, 0.3125, 1.0, 0.84, 0.6875, ft.top, ft.side, ft.bottom, uF);
+            if (canConn(getB(wx - 1, y, wz))) pushSubBox(C, wx, y, wz, 0.0, 0.0, 0.3125, 0.25, 0.84, 0.6875, ft.top, ft.side, ft.bottom, uF);
+            if (canConn(getB(wx, y, wz + 1))) pushSubBox(C, wx, y, wz, 0.3125, 0.0, 0.75, 0.6875, 0.84, 1.0, ft.top, ft.side, ft.bottom, uF);
+            if (canConn(getB(wx, y, wz - 1))) pushSubBox(C, wx, y, wz, 0.3125, 0.0, 0.0, 0.6875, 0.84, 0.25, ft.top, ft.side, ft.bottom, uF);
+          } else {
+            pushSubBox(C, wx, y, wz, 0.375, 0.0, 0.375, 0.625, 1.0, 0.625, ft.top, ft.side, ft.bottom, uF);
+            const rail = (x0, z0, x1, z1) => {
+              pushSubBox(C, wx, y, wz, x0, 0.375, z0, x1, 0.5625, z1, ft.top, ft.side, ft.bottom, uF);
+              pushSubBox(C, wx, y, wz, x0, 0.75, z0, x1, 0.9375, z1, ft.top, ft.side, ft.bottom, uF);
+            };
+            if (canConn(getB(wx + 1, y, wz))) rail(0.625, 0.4375, 1.0, 0.5625);
+            if (canConn(getB(wx - 1, y, wz))) rail(0.0, 0.4375, 0.375, 0.5625);
+            if (canConn(getB(wx, y, wz + 1))) rail(0.4375, 0.625, 0.5625, 1.0);
+            if (canConn(getB(wx, y, wz - 1))) rail(0.4375, 0.0, 0.5625, 0.375);
+          }
+          continue;
+        }
+        if (id === B.GLASS_PANE) {
+          const gp = tileOf(id);
+          const uG = undergroundFactor(colTop, lx, lz, y, c.dim);
+          const connP = (nb) => nb === B.GLASS_PANE || nb === B.GLASS || nb === B.IRON_BARS || !isSeeThrough(nb);
+          const cE = connP(getB(wx + 1, y, wz)), cW = connP(getB(wx - 1, y, wz));
+          const cS = connP(getB(wx, y, wz + 1)), cN = connP(getB(wx, y, wz - 1));
+          pushSubBox(C, wx, y, wz, 0.4375, 0.0, 0.4375, 0.5625, 1.0, 0.5625, gp.top, gp.side, gp.bottom, uG);
+          if (cE || (!cE && !cW && !cS && !cN)) pushSubBox(C, wx, y, wz, 0.5625, 0.0, 0.4375, cE ? 1.0 : 0.75, 1.0, 0.5625, gp.top, gp.side, gp.bottom, uG);
+          if (cW || (!cE && !cW && !cS && !cN)) pushSubBox(C, wx, y, wz, cW ? 0.0 : 0.25, 0.0, 0.4375, 0.4375, 1.0, 0.5625, gp.top, gp.side, gp.bottom, uG);
+          if (cS || (!cE && !cW && !cS && !cN)) pushSubBox(C, wx, y, wz, 0.4375, 0.0, 0.5625, 0.5625, 1.0, cS ? 1.0 : 0.75, gp.top, gp.side, gp.bottom, uG);
+          if (cN || (!cE && !cW && !cS && !cN)) pushSubBox(C, wx, y, wz, 0.4375, 0.0, cN ? 0.0 : 0.25, 0.5625, 1.0, 0.4375, gp.top, gp.side, gp.bottom, uG);
           continue;
         }
         if (id === B.GLASS) {                     // 玻璃：cutout，逐面（不参与贪心）
@@ -9494,6 +9618,11 @@ const BLOCK_COLORS = {
   [B.LINGERING_HEALING_POTION]: 0xff78b8, [B.LINGERING_HARMING_POTION]: 0xa8287c, [B.PHANTOM_MEMBRANE]: 0xd8d2e6,
   [B.WITHER_ROSE]: 0x2a2428, [B.SEA_PICKLE]: 0x6cb458, [B.GLOW_LICHEN]: 0x7ac6b2,
   [B.MOSS_BLOCK]: 0x587e2e, [B.MUD_BRICKS]: 0x846852, [B.POLISHED_DEEPSLATE]: 0x44464c, [B.DEEPSLATE_TILES]: 0x34363c, [B.COPPER_GRATE]: 0xb06242,
+  [B.OAK_SLAB]: 0xb88b52, [B.STONE_SLAB]: 0x84878c, [B.STONE_BRICK_SLAB]: 0x7c8086, [B.DEEPSLATE_BRICK_SLAB]: 0x484a50,
+  [B.OAK_FENCE]: 0xb88b52, [B.COBBLE_WALL]: 0x84878c, [B.GLASS_PANE]: 0xc8ecf8,
+  [B.WHITE_CARPET]: 0xf0eee8, [B.RED_CARPET]: 0xb82c2c, [B.FLOWER_POT]: 0xa4563e,
+  [B.PRISMARINE_BRICKS]: 0x5ca898, [B.DARK_PRISMARINE]: 0x2e564a, [B.CUT_COPPER]: 0xc46e4a,
+  [B.AMETHYST_CLUSTER]: 0xc26af6, [B.OAK_BOAT]: 0xa8763e, [B.SUSPICIOUS_STEW]: 0xc8783c,
 };
 function blockColor(id) { return BLOCK_COLORS[id] || 0x999999; }
 /* 材质池：粒子各自需要独立的 opacity，所以没法共用一个材质；
@@ -13855,6 +13984,81 @@ function updateHorses(dt) {
   }
 }
 
+/* ============================ 🚣 橡木小船泛舟系统 (Oak Boat System) ============================ */
+const boats = [];
+const boatBottomGeo = new THREE.BoxGeometry(1.18, 0.14, 1.72);
+const boatSideGeo = new THREE.BoxGeometry(0.12, 0.34, 1.72);
+const boatEndGeo = new THREE.BoxGeometry(1.18, 0.34, 0.14);
+const boatSeatGeo = new THREE.BoxGeometry(0.96, 0.10, 0.34);
+const boatOarGeo = new THREE.BoxGeometry(0.08, 0.08, 0.92);
+
+function spawnBoat(x, y, z, heading = 0) {
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshLambertMaterial({ color: 0x9c6e3b });
+  const trimMat = new THREE.MeshLambertMaterial({ color: 0x7a5228 });
+  const oarMat = new THREE.MeshLambertMaterial({ color: 0xc29258 });
+
+  const bottom = new THREE.Mesh(boatBottomGeo, hullMat);
+  bottom.position.set(0, 0.07, 0); bottom.castShadow = true; bottom.receiveShadow = true; g.add(bottom);
+  const leftW = new THREE.Mesh(boatSideGeo, trimMat);
+  leftW.position.set(-0.53, 0.28, 0); leftW.castShadow = true; g.add(leftW);
+  const rightW = new THREE.Mesh(boatSideGeo, trimMat);
+  rightW.position.set(0.53, 0.28, 0); rightW.castShadow = true; g.add(rightW);
+  const bow = new THREE.Mesh(boatEndGeo, trimMat);
+  bow.position.set(0, 0.28, -0.79); bow.castShadow = true; g.add(bow);
+  const stern = new THREE.Mesh(boatEndGeo, trimMat);
+  stern.position.set(0, 0.28, 0.79); stern.castShadow = true; g.add(stern);
+  const seat = new THREE.Mesh(boatSeatGeo, hullMat);
+  seat.position.set(0, 0.20, 0.05); g.add(seat);
+
+  const leftOar = new THREE.Mesh(boatOarGeo, oarMat);
+  leftOar.position.set(-0.62, 0.44, 0.05); leftOar.rotation.y = 0.65; leftOar.rotation.x = 0.25; g.add(leftOar);
+  const rightOar = new THREE.Mesh(boatOarGeo, oarMat);
+  rightOar.position.set(0.62, 0.44, 0.05); rightOar.rotation.y = -0.65; rightOar.rotation.x = 0.25; g.add(rightOar);
+
+  g.position.set(x, y, z);
+  g.rotation.y = heading;
+  scene.add(g);
+  const boat = { g, leftOar, rightOar, x, y, z, vx: 0, vz: 0, heading, rowPhase: 0, bobPhase: Math.random() * 6.28, hp: 2 };
+  boats.push(boat);
+  return boat;
+}
+
+function removeBoat(idx, drop = true) {
+  const b = boats[idx];
+  if (!b) return;
+  if (player.ridingBoat === b) player.ridingBoat = null;
+  scene.remove(b.g);
+  boats.splice(idx, 1);
+  if (drop) dropItem(B.OAK_BOAT, b.x, b.y + 0.35, b.z);
+}
+
+function updateBoats(dt) {
+  for (let i = boats.length - 1; i >= 0; i--) {
+    const b = boats[i];
+    if (player.ridingBoat === b) continue;
+    b.bobPhase += dt * 2.4;
+    const bx = Math.floor(b.x), bz = Math.floor(b.z);
+    const by = Math.floor(b.y);
+    const inW = world.getWater(bx, by, bz) > 0 || world.getWater(bx, by - 1, bz) > 0;
+    b.vx *= Math.max(0, 1 - 4.0 * dt);
+    b.vz *= Math.max(0, 1 - 4.0 * dt);
+    b.x += b.vx * dt;
+    b.z += b.vz * dt;
+    let targetY = b.y;
+    if (world.getWater(bx, by, bz) > 0) targetY = by + 0.72;
+    else if (world.getWater(bx, by - 1, bz) > 0) targetY = (by - 1) + 0.72;
+    else {
+      const gY = findEntityGround(b.x, b.y, b.z);
+      targetY = gY;
+    }
+    b.y += (targetY - b.y) * Math.min(1, 10 * dt);
+    const bob = inW ? Math.sin(b.bobPhase) * 0.035 : 0;
+    b.g.position.set(b.x, b.y + bob, b.z);
+    b.g.rotation.y = b.heading;
+  }
+}
+
 /* ============================ ✨ 穿墙透视高亮发光边框系统 (Glowing Outline System) ============================ */
 const glowingMobs = new Set();
 const glowingLineMat = new THREE.LineBasicMaterial({
@@ -14908,7 +15112,23 @@ function meleeAttack() {
     }
   }
 
-  // 2) 只有这一剑什么都没打中时，才去试着拍水面捞鱼
+  // 2) 若未打中生物，先检查是否敲击到放置的橡木船（敲碎并回收木船物品），再试着拍水面捞鱼
+  if (!hitAny && !inNether && !inEnd) {
+    const targetBoat = raycastTargetEntity(aimOrigin(), dir, boats, 4.2, Infinity, 0.85, 0.85);
+    if (targetBoat) {
+      const bi = boats.indexOf(targetBoat);
+      if (bi >= 0) {
+        targetBoat.hp = (targetBoat.hp || 2) - 1;
+        playPop(B.PLANKS);
+        spawnParticles(targetBoat.x, targetBoat.y + 0.3, targetBoat.z, 0x9c6e3b, 10);
+        if (targetBoat.hp <= 0) {
+          removeBoat(bi, true);
+          toast('🚣 已拆解并回收【橡木船】');
+        }
+        hitAny = true;
+      }
+    }
+  }
   if (!hitAny) {
     const wt = raycastWater(aimOrigin(), dir, 4.5);
     if (wt && Math.random() < 0.28) {
@@ -16520,7 +16740,7 @@ function buildNetherStructure(nx, ny, nz) {
 }
 
 function setOverworldEntitiesVisible(visible) {
-  const groups = [animals, zombies, creepers, skeletons, endermen, spiders, villagers, horses, wolves, cats, ironGolems, snowGolems, pillagers, ravagers, traderLlamas];
+  const groups = [animals, zombies, creepers, skeletons, endermen, spiders, villagers, horses, wolves, cats, ironGolems, snowGolems, pillagers, ravagers, traderLlamas, boats];
   for (const arr of groups) {
     for (let i = 0; i < arr.length; i++) {
       if (arr[i] && arr[i].g) arr[i].g.visible = visible;
@@ -16537,6 +16757,7 @@ function setOverworldEntitiesVisible(visible) {
 function switchDimension(targetDim) {
   const dim = (typeof targetDim === 'boolean') ? (targetDim ? 'nether' : 'overworld') : (targetDim || 'overworld');
   if (player.ridingHorse) player.ridingHorse = null;
+  if (player.ridingBoat) player.ridingBoat = null;
   stopBreaking();
 
   // 1. 卸载当前维度的已挂载场景网格（数据保留在对应维度 chunk map 中，绝不丢失）
@@ -18077,6 +18298,7 @@ const player = {
   xp: 0,
   level: 0,
   ridingHorse: null,
+  ridingBoat: null,
   armor: { helmet: null, chestplate: null, leggings: null, boots: null },
   gliding: false,
   speedPotionTimer: 0,
@@ -18190,7 +18412,7 @@ let playerWalkPhase = 0;
    朝向和相机一致：相机前向是 (-sin yaw, ·, -cos yaw)，模型本地 -Z 朝前，所以直接取 yaw。 */
 function updatePlayerModel(dt) {
   if (!playerModel.visible) return;
-  const riding = !!player.ridingHorse;
+  const riding = !!(player.ridingHorse || player.ridingBoat);
   playerModel.position.set(player.pos.x, player.pos.y, player.pos.z);
   playerModel.rotation.y = player.yaw;
   const spd = Math.hypot(player.vel.x, player.vel.z);
@@ -18562,6 +18784,40 @@ function eat(s) {
     toast('✨ 食用发光浆果！获得 10 秒柔光微夜视！');
     return;
   }
+  if (s.id === B.SUSPICIOUS_STEW) {
+    if (player.hunger >= 20 && player.hp >= 20) return;
+    player.hunger = Math.min(20, player.hunger + FOOD[s.id]);
+    const roll = Math.floor(Math.random() * 4);
+    let msg = '';
+    let pCol = 0xc878f8;
+    if (roll === 0) {
+      player.nightVisionTimer = Math.max(player.nightVisionTimer || 0, 16);
+      msg = '👁️ 神秘花香唤醒了 16 秒夜视！';
+      pCol = 0x55efc4;
+    } else if (roll === 1) {
+      player.speedPotionTimer = Math.max(player.speedPotionTimer || 0, 16);
+      msg = '⚡ 神秘药草赋予了 16 秒迅捷疾步！';
+      pCol = 0x00d2d3;
+    } else if (roll === 2) {
+      player.fireResistanceTimer = Math.max(player.fireResistanceTimer || 0, 14);
+      msg = '🔥 神秘花汁带来了 14 秒抗火守护！';
+      pCol = 0xf39c12;
+    } else {
+      player.hp = Math.min(20, player.hp + 6);
+      msg = '💖 温暖醇香瞬间恢复了 6 点生命！';
+      pCol = 0xff6b81;
+    }
+    s.count--;
+    if (s.count <= 0) hotbar[selected] = null;
+    refreshHotbar();
+    updateHungerBar();
+    updateHearts();
+    eatCooldown = 0.5;
+    playEat();
+    spawnParticles(player.pos.x, player.pos.y + 1.1, player.pos.z, pCol, 20);
+    toast('🍲 享用了迷之炖菜！' + msg);
+    return;
+  }
   if (s.id === B.BEETROOT_SOUP) {
     if (player.hunger >= 20 && player.hp >= 20) return;
     player.hunger = Math.min(20, player.hunger + FOOD[s.id]);
@@ -18623,9 +18879,12 @@ const TOOL_DURABILITY = {
   [B.BOW]: 100, [B.SHIELD]: 180, [B.FISHING_ROD]: 64, [B.SHEARS]: 238, [B.MACE]: 500, [B.BRUSH]: 64,
 };
 // 工具能否作为方块放置（工具/木棍/锭/木炭/弓箭/骨头/盾牌/材料物品不可放置）
+function isSlab(id) { return id === B.OAK_SLAB || id === B.STONE_SLAB || id === B.STONE_BRICK_SLAB || id === B.DEEPSLATE_BRICK_SLAB; }
+function isCarpet(id) { return id === B.WHITE_CARPET || id === B.RED_CARPET; }
+function isFenceOrWall(id) { return id === B.OAK_FENCE || id === B.COBBLE_WALL; }
 function isPlaceable(id) {
   if ((id >= 256 && id <= 271) || (id >= 288 && id <= 310) || (id >= 333 && id <= 340)) return false;
-  if (id === B.CHORUS_FRUIT || id === B.DRAGON_BREATH || id === B.END_CRYSTAL || id === B.END_PORTAL || id === B.END_PORTAL_FRAME_FILLED || id === B.BREEZE_ROD || id === B.WIND_CHARGE || id === B.POPPED_CHORUS_FRUIT || id === B.NAUTILUS_SHELL || id === B.HEART_OF_THE_SEA || id === B.ECHO_SHARD || id === B.RECOVERY_COMPASS || id === B.NETHER_STAR || id === B.TRIAL_KEY || id === B.BUNDLE || id === B.LEAD || id === B.PHANTOM_MEMBRANE) return false;
+  if (id === B.CHORUS_FRUIT || id === B.DRAGON_BREATH || id === B.END_CRYSTAL || id === B.END_PORTAL || id === B.END_PORTAL_FRAME_FILLED || id === B.BREEZE_ROD || id === B.WIND_CHARGE || id === B.POPPED_CHORUS_FRUIT || id === B.NAUTILUS_SHELL || id === B.HEART_OF_THE_SEA || id === B.ECHO_SHARD || id === B.RECOVERY_COMPASS || id === B.NETHER_STAR || id === B.TRIAL_KEY || id === B.BUNDLE || id === B.LEAD || id === B.PHANTOM_MEMBRANE || id === B.OAK_BOAT || id === B.SUSPICIOUS_STEW) return false;
   if (id === B.STICK || isTool(id) || id === B.SNOWBALL || id === B.BOW || id === B.ARROW || id === B.BONE || id === B.SHIELD || id === B.GUNPOWDER || id === B.ENDER_PEARL || id === B.STRING || id === B.FISHING_ROD || id === B.SPIDER_EYE || id === B.EMERALD || id === B.TOTEM_OF_UNDYING || id === B.SPECTRAL_ARROW || id === B.SADDLE || id === B.BUCKET || id === B.WATER_BUCKET || id === B.LAVA_BUCKET || id === B.CROSSBOW || id === B.SHEARS || id === B.FLINT_AND_STEEL || id === B.MILK_BUCKET || isArmor(id) || isPotion(id) || id === B.FIRE_CHARGE || id === B.COMPASS || id === B.CLOCK || id === B.FIREWORK_ROCKET || id === B.EXPERIENCE_BOTTLE || id === B.ENDER_EYE || id === B.SPYGLASS || id === B.MUSIC_DISC || id === B.TRIDENT || id === B.ELYTRA || id === B.NETHERITE_INGOT || id === B.NETHER_PORTAL || id === B.HONEYCOMB || id === B.BONE_MEAL || id === B.GOAT_HORN) return false;
   if (id === B.IRON_INGOT || id === B.GOLD_INGOT || id === B.CHARCOAL || id === B.MELON_SLICE) return false;
   if (isFood(id)) return false;   // 食物不可放置
@@ -18645,9 +18904,9 @@ function _fillTbl(fn) {
 }
 
 // —— 原始判定逻辑（供建表用，保持单一事实来源；均为函数声明，不产生每次调用的闭包） ——
-function _crossRaw(i) { return i === B.FLOWER_RED || i === B.FLOWER_YELLOW || i === B.GRASS_TALL || i === B.MUSHROOM_RED || i === B.MUSHROOM_BROWN || i === B.FERN || i === B.WHEAT_CROP || i === B.WHEAT_CROP_MATURE || i === B.BAMBOO || i === B.SUGARCANE || i === B.COBWEB || i === B.POINTED_DRIPSTONE || i === B.SAPLING || i === B.MAPLE_SAPLING || i === B.CHERRY_SAPLING || i === B.WEEPING_VINES || i === B.TWISTING_VINES || i === B.WITHER_ROSE || i === B.BREWING_STAND || i === B.SEA_PICKLE; }
-function _seeRaw(id) { return id === B.AIR || id === B.WATER || id === B.GLASS || id === B.DOOR || _crossRaw(id) || id === B.TORCH || id === B.SOUL_TORCH || id === B.LILY_PAD || id === B.CHERRY_PETALS || id === B.LADDER || id === B.VINE || id === B.BED || id === B.NETHER_PORTAL || id === B.END_PORTAL || id === B.END_ROD || id === B.DRAGON_EGG || id === B.LIGHTNING_ROD || id === B.LANTERN || id === B.SOUL_LANTERN || id === B.LEVER || id === B.BUTTON || id === B.CHAIN || id === B.BELL || id === B.GRINDSTONE || id === B.SCAFFOLDING || id === B.IRON_BARS || id === B.TINTED_GLASS || id === B.CONDUIT || id === B.COPPER_GRATE; }
-function _solidRaw(id) { return id !== B.AIR && id !== B.WATER && !_crossRaw(id) && id !== B.TORCH && id !== B.SOUL_TORCH && id !== B.LILY_PAD && id !== B.CHERRY_PETALS && id !== B.LADDER && id !== B.VINE && id !== B.NETHER_PORTAL && id !== B.END_PORTAL && id !== B.LEVER && id !== B.BUTTON && id !== B.SCAFFOLDING; }
+function _crossRaw(i) { return i === B.FLOWER_RED || i === B.FLOWER_YELLOW || i === B.GRASS_TALL || i === B.MUSHROOM_RED || i === B.MUSHROOM_BROWN || i === B.FERN || i === B.WHEAT_CROP || i === B.WHEAT_CROP_MATURE || i === B.BAMBOO || i === B.SUGARCANE || i === B.COBWEB || i === B.POINTED_DRIPSTONE || i === B.SAPLING || i === B.MAPLE_SAPLING || i === B.CHERRY_SAPLING || i === B.WEEPING_VINES || i === B.TWISTING_VINES || i === B.WITHER_ROSE || i === B.BREWING_STAND || i === B.SEA_PICKLE || i === B.AMETHYST_CLUSTER; }
+function _seeRaw(id) { return id === B.AIR || id === B.WATER || id === B.GLASS || id === B.DOOR || _crossRaw(id) || id === B.TORCH || id === B.SOUL_TORCH || id === B.LILY_PAD || id === B.CHERRY_PETALS || id === B.LADDER || id === B.VINE || id === B.BED || id === B.NETHER_PORTAL || id === B.END_PORTAL || id === B.END_ROD || id === B.DRAGON_EGG || id === B.LIGHTNING_ROD || id === B.LANTERN || id === B.SOUL_LANTERN || id === B.LEVER || id === B.BUTTON || id === B.CHAIN || id === B.BELL || id === B.GRINDSTONE || id === B.SCAFFOLDING || id === B.IRON_BARS || id === B.TINTED_GLASS || id === B.CONDUIT || id === B.COPPER_GRATE || isSlab(id) || isFenceOrWall(id) || id === B.GLASS_PANE || isCarpet(id) || id === B.FLOWER_POT; }
+function _solidRaw(id) { return id !== B.AIR && id !== B.WATER && !_crossRaw(id) && id !== B.TORCH && id !== B.SOUL_TORCH && id !== B.LILY_PAD && id !== B.CHERRY_PETALS && id !== B.LADDER && id !== B.VINE && id !== B.NETHER_PORTAL && id !== B.END_PORTAL && id !== B.LEVER && id !== B.BUTTON && id !== B.SCAFFOLDING && !isCarpet(id); }
 function isClimbable(id) { return id === B.LADDER || id === B.VINE || id === B.WEEPING_VINES || id === B.TWISTING_VINES || id === B.SCAFFOLDING; }
 
 // 透明/可透视（用于面剔除与 AO）—— 查表版
@@ -18706,14 +18965,26 @@ function collideAxis(axis, vel) {
     const bid = world.getBlock(x, y, z);
     if (bid === B.DOOR && isDoorOpen(x, y, z)) continue; // 开门状态可自由穿行通过
     const lily = isLilyPad(bid);
-    if (!isSolid(bid) && !lily) continue;
-    if (lily && (axis !== 1 || vel >= 0)) continue; // 荷叶平铺在水面上，仅提供下落踩踏支撑，不阻挡水平走动
+    const carpet = isCarpet(bid);
+    if (!isSolid(bid) && !lily && !carpet) continue;
+    if ((lily || carpet) && (axis !== 1 || vel >= 0)) continue; // 荷叶/地毯仅提供踩踏支撑，不阻挡水平走动
+    const boxTop = y + (isSlab(bid) ? 0.5 : (isFenceOrWall(bid) ? 1.5 : (carpet ? 0.0625 : (bid === B.FLOWER_POT ? 0.375 : 1.0))));
+    if (bb.maxY <= y || bb.minY >= boxTop) continue;
+    // 半砖台阶自动踏步：水平碰撞台阶且脚底接近地面、上方留空时，直接顺滑迈上半格
+    if ((axis === 0 || axis === 2) && (isSlab(bid) || bid === B.FLOWER_POT) && boxTop - bb.minY <= 0.55) {
+      const aboveOk = !isSolid(world.getBlock(x, y + 1, z)) && !isSolid(world.getBlock(x, y + 2, z));
+      if (aboveOk) {
+        player.pos.y = boxTop + 0.001;
+        player.onGround = true;
+        continue;
+      }
+    }
     if (axis === 0) {
       if (vel > 0 && bb.maxX > x) { player.pos.x = x - player.halfW - 0.001; hit = true; }
       else if (vel < 0 && bb.minX < x + 1) { player.pos.x = x + 1 + player.halfW + 0.001; hit = true; }
     } else if (axis === 1) {
       if (vel > 0 && bb.maxY > y) { player.pos.y = y - player.height - 0.001; hit = true; }
-      else if (vel < 0 && bb.minY < y + 1) { player.pos.y = y + 1 + 0.001; hit = true; }
+      else if (vel < 0 && bb.minY < boxTop) { player.pos.y = boxTop + 0.001; hit = true; }
     } else {
       if (vel > 0 && bb.maxZ > z) { player.pos.z = z - player.halfW - 0.001; hit = true; }
       else if (vel < 0 && bb.minZ < z + 1) { player.pos.z = z + 1 + player.halfW + 0.001; hit = true; }
@@ -18774,6 +19045,64 @@ function inCobweb() {
 }
 
 function updatePlayer(dt) {
+  if (player.ridingBoat) {
+    const b = player.ridingBoat;
+    if (keys['ShiftLeft'] || keys['ShiftRight'] || keys['Space']) {
+      player.ridingBoat = null;
+      player.pos.y = b.y + 0.65;
+      player.vel.y = keys['Space'] ? 5.2 : 0;
+      toast('🚣 已下船上岸');
+      return;
+    }
+    const turnSpd = 2.1;
+    if (keys['KeyA']) { b.heading += turnSpd * dt; player.yaw += turnSpd * dt; }
+    if (keys['KeyD']) { b.heading -= turnSpd * dt; player.yaw -= turnSpd * dt; }
+    const bx = Math.floor(b.x), by = Math.floor(b.y), bz = Math.floor(b.z);
+    const onWater = world.getWater(bx, by, bz) > 0 || world.getWater(bx, by - 1, bz) > 0;
+    const maxSpd = onWater ? 9.6 : 2.5;
+    const fwdX = -Math.sin(b.heading), fwdZ = -Math.cos(b.heading);
+    let drive = 0;
+    if (keys['KeyW']) drive += 1;
+    if (keys['KeyS']) drive -= 0.55;
+    if (drive !== 0) {
+      b.vx = THREE.MathUtils.lerp(b.vx, fwdX * maxSpd * drive, Math.min(1, 3.6 * dt));
+      b.vz = THREE.MathUtils.lerp(b.vz, fwdZ * maxSpd * drive, Math.min(1, 3.6 * dt));
+      b.rowPhase += dt * (onWater ? 7.5 : 4.0) * Math.sign(drive);
+      if (onWater && Math.random() < 0.35) {
+        spawnParticles(b.x - fwdX * 0.8 + (Math.random() - 0.5) * 0.5, b.y + 0.12, b.z - fwdZ * 0.8 + (Math.random() - 0.5) * 0.5, 0xc8f0ff, 1);
+      }
+    } else {
+      b.vx *= Math.max(0, 1 - 1.6 * dt);
+      b.vz *= Math.max(0, 1 - 1.6 * dt);
+    }
+    const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt;
+    const blockedX = isSolid(world.getBlock(Math.floor(nx + Math.sign(b.vx) * 0.55), Math.floor(b.y + 0.4), Math.floor(b.z)));
+    const blockedZ = isSolid(world.getBlock(Math.floor(b.x), Math.floor(b.y + 0.4), Math.floor(nz + Math.sign(b.vz) * 0.55)));
+    if (!blockedX) b.x = nx; else b.vx = 0;
+    if (!blockedZ) b.z = nz; else b.vz = 0;
+    const nbx = Math.floor(b.x), nbz = Math.floor(b.z), nby = Math.floor(b.y);
+    let targetY = b.y;
+    if (world.getWater(nbx, nby, nbz) > 0) targetY = nby + 0.72;
+    else if (world.getWater(nbx, nby - 1, nbz) > 0) targetY = (nby - 1) + 0.72;
+    else if (world.getWater(nbx, nby + 1, nbz) > 0) targetY = (nby + 1) + 0.72;
+    else targetY = findEntityGround(b.x, b.y, b.z);
+    b.y += (targetY - b.y) * Math.min(1, 10 * dt);
+    b.bobPhase += dt * 2.6;
+    const bob = onWater ? Math.sin(b.bobPhase) * 0.04 : 0;
+    b.g.position.set(b.x, b.y + bob, b.z);
+    b.g.rotation.y = b.heading;
+    const oarSwing = Math.sin(b.rowPhase) * 0.48;
+    b.leftOar.rotation.y = 0.65 + oarSwing;
+    b.rightOar.rotation.y = -0.65 - oarSwing;
+    b.leftOar.rotation.x = 0.25 + Math.cos(b.rowPhase) * 0.16;
+    b.rightOar.rotation.x = 0.25 + Math.cos(b.rowPhase) * 0.16;
+    player.pos.set(b.x, b.y + 0.34 + bob, b.z);
+    player.vel.set(0, 0, 0);
+    player.onGround = true;
+    player.air = 20;
+    maxFallY = null;
+    return;
+  }
   if (player.ridingHorse) {
     const h = player.ridingHorse;
     if (keys['ShiftLeft'] || keys['ShiftRight']) {
@@ -20058,6 +20387,11 @@ const NAMES = {
   [B.LINGERING_HEALING_POTION]: '滞留治疗药水', [B.LINGERING_HARMING_POTION]: '滞留伤害药水', [B.PHANTOM_MEMBRANE]: '幻翼膜',
   [B.WITHER_ROSE]: '凋灵玫瑰', [B.SEA_PICKLE]: '海泡菜', [B.GLOW_LICHEN]: '发光地衣',
   [B.MOSS_BLOCK]: '苔藓块', [B.MUD_BRICKS]: '泥砖', [B.POLISHED_DEEPSLATE]: '磨制深板岩', [B.DEEPSLATE_TILES]: '深板岩瓦', [B.COPPER_GRATE]: '铜格栅',
+  [B.OAK_SLAB]: '橡木台阶', [B.STONE_SLAB]: '圆石台阶', [B.STONE_BRICK_SLAB]: '石砖台阶', [B.DEEPSLATE_BRICK_SLAB]: '深板岩砖台阶',
+  [B.OAK_FENCE]: '橡木栅栏', [B.COBBLE_WALL]: '圆石墙', [B.GLASS_PANE]: '玻璃板',
+  [B.WHITE_CARPET]: '白色地毯', [B.RED_CARPET]: '红色地毯', [B.FLOWER_POT]: '花盆',
+  [B.PRISMARINE_BRICKS]: '海晶砖', [B.DARK_PRISMARINE]: '暗海晶石', [B.CUT_COPPER]: '切制铜块',
+  [B.AMETHYST_CLUSTER]: '紫水晶簇', [B.OAK_BOAT]: '橡木船', [B.SUSPICIOUS_STEW]: '迷之炖菜',
 };
 function itemName(id) { return NAMES[id] || ('物品#' + id); }
 function isHelmet(id) { return id === B.LEATHER_HELMET || id === B.GOLD_HELMET || id === B.IRON_HELMET || id === B.DIAMOND_HELMET || id === B.NETHERITE_HELMET || id === B.TURTLE_HELMET; }
@@ -20174,7 +20508,7 @@ const FOOD = {
   [B.GOLDEN_APPLE]: 20, [B.SPIDER_EYE]: 2, [B.GOLDEN_CARROT]: 6, [B.ENCHANTED_GOLDEN_APPLE]: 20, [B.COOKIE]: 2, [B.CAKE]: 14,
   [B.MUSHROOM_STEW]: 6, [B.HONEY_BOTTLE]: 6, [B.SWEET_BERRIES]: 3, [B.GOLDEN_MELON]: 8,
   [B.CARROT]: 3, [B.POTATO]: 2, [B.BAKED_POTATO]: 5, [B.CHORUS_FRUIT]: 4,
-  [B.GLOW_BERRIES]: 3, [B.BEETROOT]: 2, [B.BEETROOT_SOUP]: 8, [B.DRIED_KELP]: 2,
+  [B.GLOW_BERRIES]: 3, [B.BEETROOT]: 2, [B.BEETROOT_SOUP]: 8, [B.DRIED_KELP]: 2, [B.SUSPICIOUS_STEW]: 6,
 };
 function isFood(id) { return FOOD[id] !== undefined; }
 
@@ -20518,6 +20852,23 @@ const RECIPES = [
   { out: B.DEEPSLATE_TILES, n: 4, need: [[B.POLISHED_DEEPSLATE, 4]] },
   { out: B.COPPER_GRATE, n: 4, need: [[B.COPPER_INGOT, 4]] },
   { out: B.SKELETON_SKULL, n: 1, need: [[B.BONE_BLOCK, 1], [B.BONE_MEAL, 4]] },
+  { out: B.OAK_SLAB, n: 6, need: [[B.PLANKS, 3]] },
+  { out: B.STONE_SLAB, n: 6, need: [[B.COBBLE, 3]] },
+  { out: B.STONE_BRICK_SLAB, n: 6, need: [[B.STONE_BRICK, 3]] },
+  { out: B.DEEPSLATE_BRICK_SLAB, n: 6, need: [[B.DEEPSLATE_BRICKS, 3]] },
+  { out: B.OAK_FENCE, n: 3, need: [[B.PLANKS, 4], [B.STICK, 2]] },
+  { out: B.COBBLE_WALL, n: 6, need: [[B.COBBLE, 6]] },
+  { out: B.GLASS_PANE, n: 16, need: [[B.GLASS, 6]] },
+  { out: B.WHITE_CARPET, n: 3, need: [[B.WOOL, 2]] },
+  { out: B.RED_CARPET, n: 3, need: [[B.RED_WOOL, 2]] },
+  { out: B.FLOWER_POT, n: 1, need: [[B.BRICK_ITEM, 3]] },
+  { out: B.PRISMARINE_BRICKS, n: 4, need: [[B.PRISMARINE, 4]] },
+  { out: B.DARK_PRISMARINE, n: 4, need: [[B.PRISMARINE, 4], [B.COAL, 1]] },
+  { out: B.CUT_COPPER, n: 4, need: [[B.COPPER_BLOCK, 4]] },
+  { out: B.AMETHYST_CLUSTER, n: 1, need: [[B.AMETHYST_SHARD, 4]] },
+  { out: B.OAK_BOAT, n: 1, need: [[B.PLANKS, 5]] },
+  { out: B.SUSPICIOUS_STEW, n: 1, need: [[B.MUSHROOM_RED, 1], [B.MUSHROOM_BROWN, 1], [B.FLOWER_RED, 1], [B.PLANKS, 2]] },
+  { out: B.SUSPICIOUS_STEW, n: 1, need: [[B.MUSHROOM_STEW, 1], [B.FLOWER_YELLOW, 1]] },
 ];
 function canCraft(r) { return r.need.every(([id, n]) => countItem(id) >= n); }
 function craft(r) {
@@ -21899,6 +22250,21 @@ function makeItemIcon(id) {
     ctx.fillStyle = isHeal ? '#f04296' : '#8e1c98'; ctx.fillRect(8, 14, 16, 11);
     ctx.fillStyle = isHeal ? '#ff9ad0' : '#df62ff'; ctx.fillRect(10, 15, 9, 7);
     ctx.fillStyle = '#ffffff'; ctx.fillRect(11, 12, 2, 4); ctx.fillRect(21, 8, 3, 2);
+  } else if (id === B.OAK_BOAT) {
+    // 橡木船：船帮弧影 + 船底暗木 + 双桨剪影
+    ctx.fillStyle = '#5b391a'; ctx.fillRect(5, 16, 22, 7); ctx.fillRect(7, 23, 18, 3);
+    ctx.fillStyle = '#9c6e3b'; ctx.fillRect(6, 17, 20, 5); ctx.fillRect(8, 22, 16, 3);
+    ctx.fillStyle = '#c48f54'; ctx.fillRect(6, 15, 20, 2); ctx.fillRect(10, 18, 12, 2);
+    ctx.fillStyle = '#704720'; ctx.fillRect(9, 10, 3, 9); ctx.fillRect(20, 10, 3, 9);
+    ctx.fillStyle = '#dfae6f'; ctx.fillRect(8, 7, 5, 4); ctx.fillRect(19, 7, 5, 4);
+  } else if (id === B.SUSPICIOUS_STEW) {
+    // 迷之炖菜：橡木深碗 + 碧绿紫金魔幻炖汤 + 虞美人花瓣点缀
+    ctx.fillStyle = '#5c3818'; ctx.fillRect(5, 16, 22, 7); ctx.fillRect(8, 23, 16, 4);
+    ctx.fillStyle = '#9c6434'; ctx.fillRect(6, 17, 20, 5); ctx.fillRect(9, 22, 14, 3);
+    ctx.fillStyle = '#7a9e3e'; ctx.fillRect(7, 13, 18, 4);
+    ctx.fillStyle = '#a8d458'; ctx.fillRect(9, 13, 14, 3);
+    ctx.fillStyle = '#e04060'; ctx.fillRect(11, 11, 4, 3); ctx.fillStyle = '#ffe052'; ctx.fillRect(18, 12, 3, 2);
+    ctx.fillStyle = '#c87cf8'; ctx.fillRect(14, 14, 3, 2);
   }
   return cv;
 }
@@ -21918,7 +22284,7 @@ function makeIcon(id) {
 }
 function _makeIconRaw(id) {
   if (id === B.STICK || (isTool(id) && id !== B.SHIELD && id !== B.FISHING_ROD && id !== B.CROSSBOW && id !== B.SHEARS && id !== B.FLINT_AND_STEEL && id !== B.MACE && id !== B.BRUSH)) return makeToolIcon(id);
-  if ((id >= 256 && id <= 271) || (id >= 288 && id <= 310) || (id >= 333 && id <= 340) || id === B.CHORUS_FRUIT || id === B.DRAGON_BREATH || id === B.END_CRYSTAL || id === B.BREEZE_ROD || id === B.WIND_CHARGE || id === B.MACE || id === B.POPPED_CHORUS_FRUIT || id === B.NAUTILUS_SHELL || id === B.HEART_OF_THE_SEA || id === B.BRUSH || id === B.ECHO_SHARD || id === B.RECOVERY_COMPASS || id === B.NETHER_STAR || id === B.TRIAL_KEY || id === B.BUNDLE || id === B.LEAD || id === B.PHANTOM_MEMBRANE) return makeItemIcon(id);
+  if ((id >= 256 && id <= 271) || (id >= 288 && id <= 310) || (id >= 333 && id <= 340) || id === B.CHORUS_FRUIT || id === B.DRAGON_BREATH || id === B.END_CRYSTAL || id === B.BREEZE_ROD || id === B.WIND_CHARGE || id === B.MACE || id === B.POPPED_CHORUS_FRUIT || id === B.NAUTILUS_SHELL || id === B.HEART_OF_THE_SEA || id === B.BRUSH || id === B.ECHO_SHARD || id === B.RECOVERY_COMPASS || id === B.NETHER_STAR || id === B.TRIAL_KEY || id === B.BUNDLE || id === B.LEAD || id === B.PHANTOM_MEMBRANE || id === B.OAK_BOAT || id === B.SUSPICIOUS_STEW) return makeItemIcon(id);
   if (id === B.IRON_INGOT || id === B.GOLD_INGOT || id === B.CHARCOAL || id === B.SNOWBALL || id === B.ARROW || id === B.COOKED_MEAT || id === B.RAW_FISH || id === B.COOKED_FISH || id === B.LADDER || id === B.GOLDEN_APPLE || id === B.BONE || id === B.SHIELD || id === B.GUNPOWDER || id === B.DOOR || id === B.ENDER_PEARL || id === B.STRING || id === B.FISHING_ROD || id === B.SPIDER_EYE || id === B.EMERALD || id === B.TOTEM_OF_UNDYING || id === B.SPECTRAL_ARROW || id === B.SADDLE || id === B.BUCKET || id === B.WATER_BUCKET || id === B.LAVA_BUCKET || id === B.CROSSBOW || id === B.SHEARS || id === B.FLINT_AND_STEEL || id === B.MILK_BUCKET || isArmor(id) || isPotion(id) || id === B.FIRE_CHARGE || id === B.GOLDEN_CARROT || id === B.COMPASS || id === B.CLOCK || id === B.ENCHANTED_GOLDEN_APPLE || id === B.COOKIE || id === B.FIREWORK_ROCKET || id === B.EXPERIENCE_BOTTLE || id === B.ENDER_EYE || id === B.SPYGLASS || id === B.MUSIC_DISC || id === B.TRIDENT || id === B.ELYTRA || id === B.NETHERITE_INGOT || id === B.HONEYCOMB || id === B.BONE_MEAL || id === B.GOAT_HORN) return makeItemIcon(id);
   if (isFood(id)) return makeItemIcon(id);
   return makeIconCanvas(id);
@@ -23119,6 +23485,10 @@ const HARDNESS = {
   [B.VAULT]: 6.0, [B.CARTOGRAPHY_TABLE]: 1.4, [B.FLETCHING_TABLE]: 1.4, [B.BREWING_STAND]: 0.6,
   [B.WITHER_ROSE]: 0.05, [B.SEA_PICKLE]: 0.1, [B.GLOW_LICHEN]: 0.2,
   [B.MOSS_BLOCK]: 0.3, [B.MUD_BRICKS]: 1.6, [B.POLISHED_DEEPSLATE]: 2.4, [B.DEEPSLATE_TILES]: 2.4, [B.COPPER_GRATE]: 2.0,
+  [B.OAK_SLAB]: 1.0, [B.STONE_SLAB]: 1.6, [B.STONE_BRICK_SLAB]: 1.8, [B.DEEPSLATE_BRICK_SLAB]: 2.2,
+  [B.OAK_FENCE]: 1.1, [B.COBBLE_WALL]: 1.8, [B.GLASS_PANE]: 0.35,
+  [B.WHITE_CARPET]: 0.15, [B.RED_CARPET]: 0.15, [B.FLOWER_POT]: 0.15,
+  [B.PRISMARINE_BRICKS]: 2.0, [B.DARK_PRISMARINE]: 2.0, [B.CUT_COPPER]: 2.4, [B.AMETHYST_CLUSTER]: 0.8,
 };
 function hardnessOf(id) { return HARDNESS[id] !== undefined ? HARDNESS[id] : 0.5; }
 // 破坏掉落物
@@ -23183,6 +23553,7 @@ function dropOf(id) {
   if (id === B.LODESTONE) return B.LODESTONE;
   if (id === B.BELL) return B.BELL;
   if (id === B.GRINDSTONE) return B.GRINDSTONE;
+  if (id >= B.OAK_SLAB && id <= B.AMETHYST_CLUSTER) return id;
   if (id === B.FARMLAND || id === B.DIRT_PATH) return B.DIRT;
   if (id === B.NETHER_QUARTZ_ORE) return B.QUARTZ;
   if (id === B.CRIMSON_NYLIUM || id === B.WARPED_NYLIUM) return B.NETHERRACK;
@@ -23209,11 +23580,11 @@ function effSpeed(id) {
   if (isPickaxe(t)) {
     if (id === B.OBSIDIAN || id === B.ENDER_CHEST || id === B.CRYING_OBSIDIAN || id === B.RESPAWN_ANCHOR || id === B.ANCIENT_DEBRIS || id === B.NETHERITE_BLOCK) return isNetheriteTier(t) ? 22 : (isDiamondTier(t) ? 14 : (isIronTier(t) ? 4.0 : 1.5));
     if (id === B.ENCHANTING_TABLE || id === B.BEACON) return tierOf(t);
-    if (id === B.STONE || id === B.SMOOTH_STONE || id === B.COBBLE || id === B.MOSSY_COBBLE || id === B.STONE_BRICK || id === B.CHISELED_STONE_BRICKS || id === B.MOSSY || id === B.BRICK || id === B.SANDSTONE || id === B.CUT_SANDSTONE || id === B.QUARTZ || id === B.QUARTZ_PILLAR || id === B.PRISMARINE || id === B.POLISHED_GRANITE || id === B.POLISHED_ANDESITE || id === B.POLISHED_DIORITE || id === B.WHITE_CONCRETE || id === B.RED_CONCRETE || id === B.BLUE_CONCRETE || id === B.YELLOW_CONCRETE || id === B.BLACK_CONCRETE || id === B.CYAN_CONCRETE || id === B.RED_NETHER_BRICKS || id === B.CHISELED_NETHER_BRICKS || id === B.GILDED_BLACKSTONE || id === B.OXIDIZED_COPPER || id === B.PURPUR_BLOCK || id === B.END_STONE || id === B.END_STONE_BRICKS || isOre(id) || id === B.FURNACE || id === B.BASALT || id === B.MAGMA || id === B.ICE || id === B.PACKED_ICE || id === B.BLUE_ICE || id === B.DEEPSLATE || id === B.DEEPSLATE_BRICKS || id === B.TERRACOTTA || id === B.RED_TERRACOTTA || id === B.ORANGE_TERRACOTTA || id === B.YELLOW_TERRACOTTA || id === B.NETHERRACK || id === B.NETHER_BRICKS || id === B.BLACKSTONE || id === B.POLISHED_BLACKSTONE || id === B.POLISHED_BLACKSTONE_BRICKS || id === B.CRIMSON_NYLIUM || id === B.WARPED_NYLIUM || id === B.GLOWSTONE || id === B.COAL_BLOCK || id === B.IRON_BLOCK || id === B.GOLD_BLOCK || id === B.DIAMOND_BLOCK || id === B.REDSTONE_BLOCK || id === B.LAPIS_BLOCK || id === B.EMERALD_BLOCK || id === B.AMETHYST_BLOCK || id === B.LIGHTNING_ROD || id === B.COPPER_BLOCK || id === B.SEA_LANTERN || id === B.LANTERN || id === B.SOUL_LANTERN || id === B.BUTTON || id === B.CHAIN || id === B.SCULK_SENSOR || id === B.SCULK_BLOCK || id === B.DRIPSTONE_BLOCK || id === B.POINTED_DRIPSTONE || id === B.BLAST_FURNACE || id === B.SMOKER || id === B.LODESTONE || id === B.BELL || id === B.GRINDSTONE) return tierOf(t);
+    if (id === B.STONE || id === B.SMOOTH_STONE || id === B.COBBLE || id === B.MOSSY_COBBLE || id === B.STONE_BRICK || id === B.CHISELED_STONE_BRICKS || id === B.MOSSY || id === B.BRICK || id === B.SANDSTONE || id === B.CUT_SANDSTONE || id === B.QUARTZ || id === B.QUARTZ_PILLAR || id === B.PRISMARINE || id === B.PRISMARINE_BRICKS || id === B.DARK_PRISMARINE || id === B.POLISHED_GRANITE || id === B.POLISHED_ANDESITE || id === B.POLISHED_DIORITE || id === B.WHITE_CONCRETE || id === B.RED_CONCRETE || id === B.BLUE_CONCRETE || id === B.YELLOW_CONCRETE || id === B.BLACK_CONCRETE || id === B.CYAN_CONCRETE || id === B.RED_NETHER_BRICKS || id === B.CHISELED_NETHER_BRICKS || id === B.GILDED_BLACKSTONE || id === B.OXIDIZED_COPPER || id === B.CUT_COPPER || id === B.PURPUR_BLOCK || id === B.END_STONE || id === B.END_STONE_BRICKS || isOre(id) || id === B.FURNACE || id === B.BASALT || id === B.MAGMA || id === B.ICE || id === B.PACKED_ICE || id === B.BLUE_ICE || id === B.DEEPSLATE || id === B.DEEPSLATE_BRICKS || id === B.POLISHED_DEEPSLATE || id === B.DEEPSLATE_TILES || id === B.STONE_SLAB || id === B.STONE_BRICK_SLAB || id === B.DEEPSLATE_BRICK_SLAB || id === B.COBBLE_WALL || id === B.TERRACOTTA || id === B.RED_TERRACOTTA || id === B.ORANGE_TERRACOTTA || id === B.YELLOW_TERRACOTTA || id === B.NETHERRACK || id === B.NETHER_BRICKS || id === B.BLACKSTONE || id === B.POLISHED_BLACKSTONE || id === B.POLISHED_BLACKSTONE_BRICKS || id === B.CRIMSON_NYLIUM || id === B.WARPED_NYLIUM || id === B.GLOWSTONE || id === B.COAL_BLOCK || id === B.IRON_BLOCK || id === B.GOLD_BLOCK || id === B.DIAMOND_BLOCK || id === B.REDSTONE_BLOCK || id === B.LAPIS_BLOCK || id === B.EMERALD_BLOCK || id === B.AMETHYST_BLOCK || id === B.AMETHYST_CLUSTER || id === B.LIGHTNING_ROD || id === B.COPPER_BLOCK || id === B.COPPER_GRATE || id === B.SEA_LANTERN || id === B.LANTERN || id === B.SOUL_LANTERN || id === B.BUTTON || id === B.CHAIN || id === B.SCULK_SENSOR || id === B.SCULK_BLOCK || id === B.DRIPSTONE_BLOCK || id === B.POINTED_DRIPSTONE || id === B.BLAST_FURNACE || id === B.SMOKER || id === B.LODESTONE || id === B.BELL || id === B.GRINDSTONE) return tierOf(t);
     return 1.15;
   }
   if (isAxe(t)) {
-    if (isLog(id) || isPlanks(id) || id === B.CHEST || id === B.BARREL || id === B.CRAFTING_TABLE || id === B.CAMPFIRE || id === B.CAMPFIRE_OFF || id === B.SOUL_CAMPFIRE || id === B.DOOR || id === B.BAMBOO || id === B.BOOKSHELF || id === B.PUMPKIN || id === B.JACK_O_LANTERN || id === B.MELON || id === B.DAYLIGHT_DETECTOR || id === B.NIGHT_DETECTOR || id === B.NOTE_BLOCK || id === B.BEEHIVE || id === B.COMPOSTER || id === B.MUSHROOM_STEM || id === B.RED_MUSHROOM_BLOCK || id === B.BROWN_MUSHROOM_BLOCK) return tierOf(t);
+    if (isLog(id) || isPlanks(id) || id === B.CHEST || id === B.BARREL || id === B.CRAFTING_TABLE || id === B.CAMPFIRE || id === B.CAMPFIRE_OFF || id === B.SOUL_CAMPFIRE || id === B.DOOR || id === B.OAK_SLAB || id === B.OAK_FENCE || id === B.BAMBOO || id === B.BOOKSHELF || id === B.PUMPKIN || id === B.JACK_O_LANTERN || id === B.MELON || id === B.DAYLIGHT_DETECTOR || id === B.NIGHT_DETECTOR || id === B.NOTE_BLOCK || id === B.BEEHIVE || id === B.COMPOSTER || id === B.MUSHROOM_STEM || id === B.RED_MUSHROOM_BLOCK || id === B.BROWN_MUSHROOM_BLOCK) return tierOf(t);
     return 1.15;
   }
   if (isHoe(t)) {
@@ -24837,6 +25208,16 @@ function onMousedown(btn) {
 
     // 准星右键骏马（驯服 / 装备马鞍 / 跨上骏马策马疾驰）
     const targetHorse = raycastTargetEntity(origin, dir, horses, 4.5, blockDist, 0.7, 1.8);
+    // 准星右键乘船（橡木小船：乘风破浪渡海）
+    const targetBoat = raycastTargetEntity(origin, dir, boats, 4.2, blockDist, 0.85, 0.85);
+    if (targetBoat) {
+      player.ridingHorse = null;
+      player.ridingBoat = targetBoat;
+      tone(220, 320, 0.12, 'triangle', 0.18);
+      toast('🚣 已登上【橡木船】！[W/S] 划桨前行，[A/D] 掌舵转向，[空格/Shift] 下船');
+      return;
+    }
+
     if (targetHorse) {
       if (sel && sel.id === B.LEAD) {
         targetHorse.leashed = !targetHorse.leashed;
@@ -25499,6 +25880,35 @@ function onMousedown(btn) {
 
     if (!sel) return;
     const sid = sel.id;
+    // 橡木船：放置在海洋水面或陆地地面生成可驾驶小船实体
+    if (sid === B.OAK_BOAT) {
+      if (inNether) {
+        toast('🔥 下界没有流水，无法在炽热空气中放下木船！');
+        return;
+      }
+      const wt = raycastWater(origin, dir, 6);
+      let bx = null, by = null, bz = null;
+      if (wt) {
+        bx = wt.x + 0.5; by = wt.y + 0.72; bz = wt.z + 0.5;
+      } else if (hit) {
+        const px = hit.x + hit.n[0], py = hit.y + hit.n[1], pz = hit.z + hit.n[2];
+        if (py >= 0 && py < HEIGHT && world.getBlock(px, py, pz) === B.AIR) {
+          bx = px + 0.5; by = py; bz = pz + 0.5;
+        }
+      }
+      if (bx !== null) {
+        spawnBoat(bx, by, bz, player.yaw);
+        if (!player.fly) {
+          sel.count--;
+          if (sel.count <= 0) hotbar[selected] = null;
+          refreshHotbar();
+        }
+        playPlace(B.PLANKS);
+        spawnParticles(bx, by + 0.2, bz, 0x9c6e3b, 12);
+        toast('🚣 放下了【橡木船】！右键船身即可登船破浪远航！');
+      }
+      return;
+    }
     // 睡莲：放置在水面格
     if (sid === B.LILY_PAD) {
       const wt = raycastWater(origin, dir, 6);
@@ -25807,6 +26217,7 @@ function animate() {
       updatePillagers(dt);
       updateRavagers(dt);
       updateHorses(dt);
+      updateBoats(dt);
       updateWolves(dt);
       updateRaids(dt);
       updateWanderingTrader(dt);
@@ -27063,6 +27474,7 @@ if (location.search.includes('debug')) {
     tileOf, atlas, isPetals, RECIPES, FOOD,
     isCave, handLight, spawnAnimal, FOG_CAVE, select, rainChance, stopBreaking, findGround,
     updateEnvironment, teleportDimension, teleportToEnd, switchDimension, tryActivateEndPortal, endCrystals,
+    boats, spawnBoat, dropOf, isPlaceable, itemName, makeSlotIcon,
     playPop, playPlace, playStep, playJump, playLand,
     get inNether() { return inNether; },
     get inEnd() { return inEnd; },
